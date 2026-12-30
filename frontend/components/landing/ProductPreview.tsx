@@ -67,6 +67,7 @@ export const ProductPreview = () => {
           </div>
           <Link
             href={hasHydrated && isAuthenticated ? "/resident/search" : "/login"}
+            prefetch={false}
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white border border-gray-200 text-green-950 font-black uppercase tracking-widest text-[10px] rounded-xl shadow-sm group hover:border-brand-300 hover:text-brand-600 transition-all"
           >
             Explore Marketplace
@@ -107,6 +108,7 @@ export const ProductPreview = () => {
                     >
                       <Link
                         href={hasHydrated && isAuthenticated ? `/trader/${product.trader_id}` : "/login"}
+                        prefetch={false}
                         className="flex bg-white border border-amber-100 rounded-[28px] overflow-hidden shadow-lg shadow-amber-500/5 hover:shadow-2xl hover:shadow-amber-500/10 transition-all duration-500 p-3 gap-4 items-center"
                       >
                         <div className="w-24 h-24 bg-gray-50 rounded-2xl relative overflow-hidden flex-shrink-0">
@@ -161,6 +163,7 @@ export const ProductPreview = () => {
                   <motion.div variants={itemVariants} key={`popular-${product.id}`} className="group relative">
                     <Link
                       href={hasHydrated && isAuthenticated ? `/trader/${product.trader_id}` : "/login"}
+                      prefetch={false}
                       className="flex flex-col h-full bg-white border border-gray-100 rounded-[28px] overflow-hidden hover:shadow-2xl hover:shadow-gray-200/50 hover:-translate-y-1 transition-all duration-500"
                     >
                       <div className="aspect-square bg-gray-50 relative overflow-hidden">

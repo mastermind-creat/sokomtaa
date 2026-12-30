@@ -48,22 +48,22 @@ export const AuthCinematicSide: React.FC<AuthCinematicSideProps> = ({
     const stats = initialStats || (dynamicStats ? [
         { 
             label: 'Active Markets', 
-            value: `${dynamicStats.total_markets}+`, 
+            value: `${dynamicStats.total_markets ?? 0}+`, 
             icon: <ShoppingBag size={20} /> 
         },
         { 
             label: 'Registered Traders', 
-            value: `${dynamicStats.total_traders}+`, 
+            value: `${dynamicStats.total_traders ?? 0}+`, 
             icon: <Store size={20} /> 
         },
         { 
             label: 'Daily Transactions', 
-            value: `${dynamicStats.total_reservations.toLocaleString()}+`, 
+            value: `${Number(dynamicStats.total_reservations ?? 0).toLocaleString()}+`, 
             icon: <TrendingUp size={20} /> 
         },
         { 
             label: 'Counties Covered', 
-            value: dynamicStats.active_locations.toString(), 
+            value: String(dynamicStats.active_locations ?? 0), 
             icon: <Users size={20} /> 
         },
     ] : null);

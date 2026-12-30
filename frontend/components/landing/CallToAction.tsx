@@ -29,6 +29,7 @@ export const CallToAction = () => {
           )}
           <Link 
             href={isAuthenticated ? "/resident" : "/login"} 
+            prefetch={false}
             className={`w-full sm:w-auto px-12 py-5 font-display font-[1000] text-xl rounded-2xl transition-all duration-300 ${
               isAuthenticated 
                 ? 'bg-white text-green-950 shadow-2xl hover:bg-green-50 hover:scale-105' 

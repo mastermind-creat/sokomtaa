@@ -6,7 +6,8 @@ import { motion, Variants } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { Category, ApiResponse } from '@/types';
-import * as Icons from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { getCategoryIcon } from '@/lib/categoryIcons';
 import { Navbar } from '@/components/landing/Navbar';
 import { Footer } from '@/components/landing/Footer';
 
@@ -35,11 +36,7 @@ export default function AllCategoriesPage() {
     }
   };
 
-  const getIcon = (name?: string) => {
-    if (!name) return <Icons.ShoppingBag size={24} />;
-    const IconComponent = (Icons as any)[name];
-    return IconComponent ? <IconComponent size={24} /> : <Icons.ShoppingBag size={24} />;
-  };
+  const getIcon = (name?: string) => getCategoryIcon(name, 24);
 
   return (
     <div className="w-full block relative bg-surface-base text-text-primary z-0 min-h-screen flex flex-col">
@@ -49,7 +46,7 @@ export default function AllCategoriesPage() {
         <div className="max-w-7xl mx-auto mt-10">
           <div className="mb-12">
             <Link href="/" className="text-brand-600 font-bold flex items-center gap-2 mb-4 hover:opacity-80">
-              <Icons.ArrowLeft size={16} /> Back to Home
+              <ArrowLeft size={16} /> Back to Home
             </Link>
             <h1 className="font-display text-4xl md:text-5xl font-[1000] text-green-950 tracking-tighter">
               All Categories

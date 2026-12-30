@@ -87,7 +87,7 @@ export const Navbar = () => {
               </div>
             ) : (
               <>
-                <Link href="/login" className="px-4 py-2 text-sm font-bold text-gray-700 hover:text-brand-600 transition-colors duration-200">
+                <Link href="/login" prefetch={false} className="px-4 py-2 text-sm font-bold text-gray-700 hover:text-brand-600 transition-colors duration-200">
                   Sign in
                 </Link>
                 <Link
@@ -146,7 +146,7 @@ export const Navbar = () => {
             </>
           ) : (
             <>
-              <Link href="/login" className="text-2xl font-black text-gray-500" onClick={() => setMenuOpen(false)}>Sign in</Link>
+              <Link href="/login" prefetch={false} className="text-2xl font-black text-gray-500" onClick={() => setMenuOpen(false)}>Sign in</Link>
               <Link
                 href="/register"
                 className="w-full text-center py-5 bg-brand-600 text-white font-black text-xl rounded-2xl"

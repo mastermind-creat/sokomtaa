@@ -6,7 +6,8 @@ import { motion, Variants } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { Category, ApiResponse } from '@/types';
-import * as Icons from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
+import { getCategoryIcon } from '@/lib/categoryIcons';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export const CategoryGrid = () => {
@@ -35,11 +36,7 @@ export const CategoryGrid = () => {
   };
 
   // Helper to get icon component from string name
-  const getIcon = (name?: string) => {
-    if (!name) return <Icons.ShoppingBag size={24} />;
-    const IconComponent = (Icons as any)[name];
-    return IconComponent ? <IconComponent size={24} /> : <Icons.ShoppingBag size={24} />;
-  };
+  const getIcon = (name?: string) => getCategoryIcon(name, 24);
 
   return (
     <section id="categories" className="py-16 px-6 bg-white relative overflow-hidden">
@@ -55,7 +52,7 @@ export const CategoryGrid = () => {
             href="/categories" 
             className="text-brand-600 font-black uppercase tracking-widest text-xs hover:opacity-70 transition-opacity flex items-center gap-2"
           >
-            View All Categories <Icons.ArrowRight size={14} />
+            View All Categories <ArrowRight size={14} />
           </Link>
         </div>
 

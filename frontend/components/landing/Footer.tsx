@@ -68,7 +68,7 @@ export const Footer = () => {
                         {link.label}
                       </a>
                     ) : (
-                      <Link href={link.id} className="text-sm font-bold text-gray-600 hover:text-brand-600 transition-colors">
+                      <Link href={link.id} prefetch={false} className="text-sm font-bold text-gray-600 hover:text-brand-600 transition-colors">
                         {link.label}
                       </Link>
                     )}

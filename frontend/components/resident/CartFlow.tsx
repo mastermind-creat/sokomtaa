@@ -65,6 +65,7 @@ export default function CartFlow({ onClose }: CartFlowProps) {
     const [deliveryLat, setDeliveryLat] = useState<number | null>(null);
     const [deliveryLng, setDeliveryLng] = useState<number | null>(null);
     const [calculatedDeliveryFee, setCalculatedDeliveryFee] = useState(0);
+    const [calculatedDistanceKm, setCalculatedDistanceKm] = useState<number | null>(null);
 
     // Pre-populate with default delivery info if available
     useEffect(() => {
@@ -83,17 +84,10 @@ export default function CartFlow({ onClose }: CartFlowProps) {
     }, [user, deliveryOption]);
 
     const firstItem = items[0];
-    const pickupLat = firstItem?.trader?.market?.latitude
-        ? parseFloat(firstItem.trader.market.latitude)
-        : firstItem?.trader?.latitude
-            ? Number(firstItem.trader.latitude)
-            : -1.2864; // Gikomba Market fallback
-
-    const pickupLng = firstItem?.trader?.market?.longitude
-        ? parseFloat(firstItem.trader.market.longitude)
-        : firstItem?.trader?.longitude
-            ? Number(firstItem.trader.longitude)
-            : 36.8378; // Gikomba Market fallback
+    const rawPickupLat = firstItem?.trader?.market?.latitude ?? firstItem?.trader?.latitude;
+    const rawPickupLng = firstItem?.trader?.market?.longitude ?? firstItem?.trader?.longitude;
+    const pickupLat = rawPickupLat !== undefined && rawPickupLat !== null && rawPickupLat !== '' ? Number(rawPickupLat) : 0;
+    const pickupLng = rawPickupLng !== undefined && rawPickupLng !== null && rawPickupLng !== '' ? Number(rawPickupLng) : 0;
 
     const calculateDistance = (lat1: number, lng1: number, lat2: number, lng2: number) => {
         const R = 6371; // Earth radius in km
@@ -122,8 +116,8 @@ export default function CartFlow({ onClose }: CartFlowProps) {
     const deliveryFeeType = settings?.delivery?.find(s => s.key === 'delivery_fee_type')?.value || 'base_plus_per_km';
     const deliveryBaseFee = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_base_fee')?.value || '50');
     const deliveryFeePerKm = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_fee_per_km')?.value || '20');
-    const deliveryMaxDistanceKm = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_max_distance_km')?.value || '50');
-    const deliveryMaxFee = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_max_fee')?.value || '0');
+    const deliveryMaxDistanceKm = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_max_distance_km')?.value || '15');
+    const deliveryMaxFee = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_max_fee')?.value || '300');
 
     const calculateDeliveryFee = (distanceKm: number) => {
         let safeDistance = Math.max(0, distanceKm);
@@ -144,12 +138,14 @@ export default function CartFlow({ onClose }: CartFlowProps) {
 
     useEffect(() => {
         if (deliveryOption && deliveryLat && deliveryLng) {
-            const hasPickupCoords = Number(pickupLat) !== 0 && Number(pickupLng) !== 0;
+            const hasPickupCoords = Number.isFinite(pickupLat) && Number.isFinite(pickupLng) && pickupLat !== 0 && pickupLng !== 0;
             const dist = hasPickupCoords
                 ? calculateDistance(pickupLat, pickupLng, deliveryLat, deliveryLng)
                 : 3.0;
+            setCalculatedDistanceKm(hasPickupCoords ? dist : null);
             setCalculatedDeliveryFee(calculateDeliveryFee(dist));
         } else {
+            setCalculatedDistanceKm(null);
             setCalculatedDeliveryFee(0);
         }
     }, [deliveryOption, deliveryLat, deliveryLng, pickupLat, pickupLng, items, deliveryFeeType, deliveryBaseFee, deliveryFeePerKm, deliveryMaxDistanceKm, deliveryMaxFee]);
@@ -387,9 +383,18 @@ export default function CartFlow({ onClose }: CartFlowProps) {
                                             )}
 
                                             {(deliveryLat && deliveryLng) && (
-                                                <div className="p-3 bg-brand-50/50 rounded-xl border border-brand-100/50 text-[10px] text-brand-900 font-bold uppercase tracking-wider flex justify-between items-center">
-                                                    <span>Calculated Shipping Fee:</span>
-                                                    <span className="font-mono text-brand-600 font-black">KES {calculatedDeliveryFee.toFixed(2)}</span>
+                                                <div className="space-y-2">
+                                                    <div className="p-3 bg-brand-50/50 rounded-xl border border-brand-100/50 text-[10px] text-brand-900 font-bold uppercase tracking-wider flex justify-between items-center gap-2">
+                                                        <span>
+                                                            Calculated Shipping Fee{calculatedDistanceKm !== null ? ` (~${calculatedDistanceKm.toFixed(1)} km)` : ' (est. 3 km)'}:
+                                                        </span>
+                                                        <span className="font-mono text-brand-600 font-black shrink-0">KES {calculatedDeliveryFee.toFixed(2)}</span>
+                                                    </div>
+                                                    {calculatedDistanceKm !== null && calculatedDistanceKm > deliveryMaxDistanceKm && (
+                                                        <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 font-medium leading-relaxed">
+                                                            Your saved delivery location is {calculatedDistanceKm.toFixed(1)} km from the market, so the rider fee has been capped. Please double-check your delivery location in your profile.
+                                                        </p>
+                                                    )}
                                                 </div>
                                             )}
                                         </motion.div>

@@ -25,7 +25,7 @@ class TraderController extends Controller
         // Get trader's active products, prioritized by active boost
         $products = Product::where('trader_id', $trader->id)
             ->where('is_active', true)
-            ->with('category')
+            ->with(['category', 'trader.market'])
             ->orderByRaw('CASE WHEN is_boosted = 1 AND boosted_until >= ? THEN 0 ELSE 1 END', [now()])
             ->latest()
             ->paginate(12);
@@ -43,7 +43,7 @@ class TraderController extends Controller
     {
         $products = Product::where('trader_id', $trader->id)
             ->where('is_active', true)
-            ->with('category')
+            ->with(['category', 'trader.market'])
             ->orderByRaw('CASE WHEN is_boosted = 1 AND boosted_until >= ? THEN 0 ELSE 1 END', [now()])
             ->latest()
             ->paginate(15);

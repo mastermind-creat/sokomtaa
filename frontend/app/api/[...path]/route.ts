@@ -751,12 +751,14 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   if (path === '/stats' && method === 'GET') {
+    const activeLocations = new Set(store.markets.map((m) => m.county).filter(Boolean)).size || 1;
     return ok({
       total_markets: store.markets.length,
       total_traders: store.traders.length,
       total_products: store.products.length,
       total_reservations: store.reservations.length + 124,
       total_users: store.users.length + 310,
+      active_locations: activeLocations,
     });
   }
   if (path === '/settings/public' && method === 'GET') {
@@ -769,7 +771,8 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
         { id: 3, key: 'delivery_fee_type', value: 'base_plus_per_km', group: 'delivery', type: 'string', label: 'Delivery Fee Type', description: 'base_plus_per_km or per_km_only' },
         { id: 4, key: 'delivery_base_fee', value: '50.00', group: 'delivery', type: 'decimal', label: 'Delivery Base Fee (KES)', description: 'Flat base fee charged per delivery.' },
         { id: 5, key: 'delivery_fee_per_km', value: '20.00', group: 'delivery', type: 'decimal', label: 'Delivery Fee Per KM (KES)', description: 'Amount charged per kilometre.' },
-        { id: 6, key: 'delivery_max_distance_km', value: '50.00', group: 'delivery', type: 'decimal', label: 'Max Delivery Distance (KM)', description: 'Maximum distance used in delivery fee calculation.' },
+        { id: 6, key: 'delivery_max_distance_km', value: '15.00', group: 'delivery', type: 'decimal', label: 'Max Delivery Distance (KM)', description: 'Maximum distance used in delivery fee calculation.' },
+        { id: 7, key: 'delivery_max_fee', value: '300.00', group: 'delivery', type: 'decimal', label: 'Max Delivery Fee (KES)', description: 'Maximum rider delivery fee cap.' },
       ],
     });
   }
@@ -931,19 +934,46 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     return ok(user, 'Profile updated');
   }
 
-  if (path === '/reservations') {
-    if (method === 'GET') {
-      const statusFilter = sp.get('status');
-      return ok(statusFilter ? store.reservations.filter((r) => r.status === statusFilter) : store.reservations);
+  const computeDeliveryFee = (pickupLat: number, pickupLng: number, destLat: number, destLng: number): number => {
+    let dist = 3.0;
+    if (pickupLat && pickupLng && destLat && destLng) {
+      const R = 6371;
+      const dLat = ((destLat - pickupLat) * Math.PI) / 180;
+      const dLng = ((destLng - pickupLng) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((pickupLat * Math.PI) / 180) *
+          Math.cos((destLat * Math.PI) / 180) *
+          Math.sin(dLng / 2) *
+          Math.sin(dLng / 2);
+      dist = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 100) / 100;
     }
-    if (method === 'POST') {
-      const body = await parseBody(req);
-      const user = getAuthUser(req, store) ?? store.users[0];
-      const product = store.products.find((p) => p.id === Number(body.product_id)) ?? store.products[0];
-      const qty = Math.max(1, Number(body.quantity || 1));
+    const safeDist = Math.min(Math.max(0, dist), 15.0);
+    const rawFee = Math.round((50 + safeDist * 20) * 100) / 100;
+    return Math.max(20, Math.min(rawFee, 300));
+  };
+
+  if (path === '/reservations/bulk' && method === 'POST') {
+    const body = await parseBody(req);
+    const user = getAuthUser(req, store) ?? store.users[0];
+    const items = Array.isArray(body.items) ? body.items : [];
+    const totalSubtotal = items.reduce((sum: number, item: any) => {
+      const p = store.products.find((prod) => prod.id === Number(item.product_id)) ?? store.products[0];
+      return sum + Number(p.active_price ?? p.price) * Math.max(1, Number(item.quantity || 1));
+    }, 0);
+    const applyServiceFee = totalSubtotal > 200;
+    const created = items.map((item: any, idx: number) => {
+      const product = store.products.find((p) => p.id === Number(item.product_id)) ?? store.products[0];
+      const qty = Math.max(1, Number(item.quantity || 1));
       const unitPrice = Number(product.active_price ?? product.price);
-      const serviceFee = Math.round(unitPrice * qty * 0.02) || 10;
-      const deliveryFee = body.delivery_option ? 100 : 0;
+      const serviceFee = idx === 0 && applyServiceFee ? 10 : 0;
+      let deliveryFee = 0;
+      if (body.delivery_option && idx === 0) {
+        const trader = store.traders.find((t) => t.id === product.trader_id) ?? product.trader;
+        const pLat = Number(trader?.market?.latitude ?? trader?.latitude ?? 0);
+        const pLng = Number(trader?.market?.longitude ?? trader?.longitude ?? 0);
+        deliveryFee = computeDeliveryFee(pLat, pLng, Number(body.delivery_latitude || 0), Number(body.delivery_longitude || 0));
+      }
       const id = store.nextId++;
       const reservation = {
         id,
@@ -955,7 +985,61 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
         unit_price: unitPrice,
         service_fee: serviceFee,
         delivery_fee: deliveryFee,
+        rider_fee: deliveryFee > 0 ? Math.round(deliveryFee * 0.8 * 100) / 100 : 0,
+        system_delivery_fee: deliveryFee > 0 ? Math.round(deliveryFee * 0.2 * 100) / 100 : 0,
         total_amount: unitPrice * qty + serviceFee + deliveryFee,
+        status: 'pending',
+        delivery_option: Boolean(body.delivery_option),
+        delivery_status: body.delivery_option ? 'pending_assignment' : null,
+        delivery_mtaa: body.delivery_mtaa ?? user.default_delivery_mtaa ?? null,
+        delivery_address: body.delivery_address ?? user.default_delivery_address ?? null,
+        notes: body.notes ?? '',
+        pickup_deadline: nowIso(3600 * 24 * 1000),
+        created_at: nowIso(),
+        product,
+        resident: user,
+        trader: product.trader,
+      };
+      store.reservations.unshift(reservation);
+      return reservation;
+    });
+    return ok(created, 'Bulk reservations created', 201);
+  }
+
+  if (path === '/reservations') {
+    if (method === 'GET') {
+      const statusFilter = sp.get('status');
+      return ok(statusFilter ? store.reservations.filter((r) => r.status === statusFilter) : store.reservations);
+    }
+    if (method === 'POST') {
+      const body = await parseBody(req);
+      const user = getAuthUser(req, store) ?? store.users[0];
+      const product = store.products.find((p) => p.id === Number(body.product_id)) ?? store.products[0];
+      const qty = Math.max(1, Number(body.quantity || 1));
+      const unitPrice = Number(product.active_price ?? product.price);
+      const subtotal = unitPrice * qty;
+      const serviceFee = subtotal > 200 ? 10 : 0;
+      let deliveryFee = 0;
+      if (body.delivery_option) {
+        const trader = store.traders.find((t) => t.id === product.trader_id) ?? product.trader;
+        const pLat = Number(trader?.market?.latitude ?? trader?.latitude ?? 0);
+        const pLng = Number(trader?.market?.longitude ?? trader?.longitude ?? 0);
+        deliveryFee = computeDeliveryFee(pLat, pLng, Number(body.delivery_latitude || 0), Number(body.delivery_longitude || 0));
+      }
+      const id = store.nextId++;
+      const reservation = {
+        id,
+        reservation_code: `SM-${10400 + id}`,
+        resident_id: user.id,
+        trader_id: product.trader_id,
+        product_id: product.id,
+        quantity: qty,
+        unit_price: unitPrice,
+        service_fee: serviceFee,
+        delivery_fee: deliveryFee,
+        rider_fee: deliveryFee > 0 ? Math.round(deliveryFee * 0.8 * 100) / 100 : 0,
+        system_delivery_fee: deliveryFee > 0 ? Math.round(deliveryFee * 0.2 * 100) / 100 : 0,
+        total_amount: subtotal + serviceFee + deliveryFee,
         status: 'pending',
         delivery_option: Boolean(body.delivery_option),
         delivery_mtaa: body.delivery_mtaa ?? user.default_delivery_mtaa ?? null,

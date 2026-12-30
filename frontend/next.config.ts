@@ -21,6 +21,9 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'framer-motion', 'date-fns', 'recharts'],
+  },
   images: {
     remotePatterns: [
       {

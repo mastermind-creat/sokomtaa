@@ -281,7 +281,7 @@ export default function TraderStorefrontPage() {
                                                 disabled={product.stock_status === 'out_of_stock'}
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    addItem(product);
+                                                    addItem({ ...product, trader: product.trader ?? trader });
                                                 }}
                                                 className={cn(
                                                     "w-full h-10 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all active:scale-95 border",
@@ -497,7 +497,7 @@ export default function TraderStorefrontPage() {
                             setSelectedProduct(p);
                         }}
                         onAddToCart={(p) => {
-                            addItem(p);
+                            addItem({ ...p, trader: p.trader ?? trader });
                             setDetailProduct(null);
                         }}
                     />

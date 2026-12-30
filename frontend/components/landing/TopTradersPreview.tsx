@@ -56,6 +56,7 @@ export const TopTradersPreview = () => {
           </div>
           <Link
             href={hasHydrated && isAuthenticated ? "/resident/search" : "/login"}
+            prefetch={false}
             className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-surface-base border border-gray-200 text-green-950 font-black uppercase tracking-widest text-xs rounded-xl shadow-sm group hover:border-brand-300 hover:text-brand-600 transition-all"
           >
             Find More Traders
@@ -137,6 +138,7 @@ export const TopTradersPreview = () => {
                       </span>
                       <Link
                         href={hasHydrated && isAuthenticated ? `/trader/${trader.id}` : "/login"}
+                        prefetch={false}
                         className="px-4 py-2 bg-brand-50 text-brand-700 rounded-xl font-bold text-xs hover:bg-brand-600 hover:text-white transition-colors flex items-center gap-2"
                       >
                         Visit Store <ArrowRight size={14} />

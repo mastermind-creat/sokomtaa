@@ -45,10 +45,10 @@ class DeliveryService
         $feeType        = SystemSetting::get('delivery_fee_type', 'base_plus_per_km');
         $baseFee        = (float) SystemSetting::get('delivery_base_fee', 50.0);
         $perKmRate      = (float) SystemSetting::get('delivery_fee_per_km', 20.0);
-        $maxDistanceKm  = (float) SystemSetting::get('delivery_max_distance_km', 50.0);
-        $maxFee         = (float) SystemSetting::get('delivery_max_fee', 0.0);
+        $maxDistanceKm  = (float) SystemSetting::get('delivery_max_distance_km', 15.0);
+        $maxFee         = (float) SystemSetting::get('delivery_max_fee', 300.0);
 
-        // Guard against corrupt/swapped coordinates inflating fees uncontrollably
+        // Guard against corrupt/out-of-area coordinates inflating fees uncontrollably
         $safeDistance = max(0.0, $distanceKm);
         if ($maxDistanceKm > 0) {
             $safeDistance = min($safeDistance, $maxDistanceKm);
@@ -61,7 +61,7 @@ class DeliveryService
             $rawFee = round($baseFee + ($safeDistance * $perKmRate), 2);
         }
 
-        // Apply optional admin-configured maximum delivery fee cap
+        // Apply admin-configured (or default KES 300) maximum delivery fee cap
         if ($maxFee > 0) {
             $rawFee = min($rawFee, $maxFee);
         }

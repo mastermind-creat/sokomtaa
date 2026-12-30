@@ -96,6 +96,7 @@ export const Hero = () => {
             <motion.div variants={itemVariants} className="flex flex-col sm:flex-row items-center gap-4 pt-4">
               <Link 
                 href={hasHydrated && isAuthenticated ? "/resident" : "/login"} 
+                prefetch={false}
                 className="w-full sm:w-auto px-8 py-4 bg-brand-500 text-white font-display font-black text-lg rounded-2xl shadow-[0_0_40px_rgba(45,150,83,0.4)] hover:bg-brand-400 hover:scale-105 transition-all duration-300 group flex items-center justify-center gap-3"
               >
                 <ShoppingBag size={20} />
