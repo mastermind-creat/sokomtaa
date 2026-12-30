@@ -1,4 +1,9 @@
 {
   "/api/[...path]/route": "app/api/[...path]/route.js",
-  "/page": "app/page.js"
+  "/page": "app/page.js",
+  "/admin/reservations/page": "app/admin/reservations/page.js",
+  "/admin/fees/page": "app/admin/fees/page.js",
+  "/admin/payments/page": "app/admin/payments/page.js",
+  "/admin/reviews/page": "app/admin/reviews/page.js",
+  "/admin/reports/page": "app/admin/reports/page.js"
 }

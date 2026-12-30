@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useUIStore } from '@/store/uiStore';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
 
 export default function AdminPaymentsPage() {
     const { setPageTitle } = useUIStore();
@@ -35,20 +36,43 @@ export default function AdminPaymentsPage() {
         setPageTitle('Financial Registry');
     }, [setPageTitle]);
 
-    const { data: paymentsDataRaw, isLoading } = useQuery({
+    const { data: paymentsDataRaw, isLoading, isError, refetch } = useQuery<any>({
         queryKey: ['admin-payments', activeTab, page],
         queryFn: () => api.get('/admin/payments', { params: { type: activeTab, page } }),
     });
 
-    const paymentsResponse = (paymentsDataRaw as any)?.data;
-    const payments = paymentsResponse?.data || [];
-    const meta = paymentsResponse?.meta;
-    const summary = paymentsResponse?.summary;
+    const paymentsEnvelope = paymentsDataRaw?.data;
+    const payments: any[] = Array.isArray(paymentsEnvelope?.data)
+        ? paymentsEnvelope.data
+        : Array.isArray(paymentsEnvelope)
+            ? paymentsEnvelope
+            : [];
+    const meta = paymentsEnvelope?.meta ?? paymentsDataRaw?.meta;
+    const summary = paymentsEnvelope?.summary ?? paymentsDataRaw?.summary;
+
+    const filteredPayments = React.useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return payments;
+        return payments.filter((txn: any) =>
+            [txn.mpesa_id, txn.ref, txn.code, txn.trader_name, txn.trader, txn.resident, txn.product, txn.period]
+                .some((v) => String(v || '').toLowerCase().includes(q))
+        );
+    }, [payments, searchQuery]);
+
+    const handleCopy = async (value?: string) => {
+        if (!value) return;
+        try {
+            await navigator.clipboard.writeText(value);
+            toast.success(`Copied ${value}`);
+        } catch {
+            toast.error('Could not copy reference');
+        }
+    };
 
     const stats = [
         { label: 'Volume', value: `KES ${Number(summary?.total_volume || 0).toLocaleString()}`, color: 'text-brand-600', icon: CreditCard },
-        { label: 'Total Logs', value: meta?.total || 0, color: 'text-blue-600', icon: Repeat },
-        { label: 'Pending', value: summary?.pending_count || 0, color: 'text-orange-600', icon: Clock },
+        { label: 'Total Logs', value: meta?.total ?? payments.length, color: 'text-blue-600', icon: Repeat },
+        { label: 'Pending', value: Number(summary?.pending_count || 0), color: 'text-orange-600', icon: Clock },
     ];
 
     const getStatusStyles = (status: string) => {
@@ -84,7 +108,7 @@ export default function AdminPaymentsPage() {
                     ].map((tab) => (
                         <button
                             key={tab.id}
-                            onClick={() => setActiveTab(tab.id as any)}
+                            onClick={() => { setActiveTab(tab.id as any); setPage(1); }}
                             className={cn(
                                 "flex-1 px-4 h-10 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap",
                                 activeTab === tab.id 
@@ -113,123 +137,124 @@ export default function AdminPaymentsPage() {
             </div>
 
             {/* ── Transaction Cards ── */}
-            <div className="space-y-4 px-4">
+            <div className="px-4">
                 {isLoading ? (
-                    [1, 2, 3].map(i => <div key={i} className="h-40 bg-gray-100 rounded-[2.5rem] animate-pulse" />)
-                ) : payments.length === 0 ? (
-                    <div className="py-20 text-center opacity-40">
-                        <SearchX size={48} className="mx-auto mb-4" />
-                        <p className="text-xs font-black uppercase tracking-widest">No transactions logged</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        {[1, 2, 3].map(i => <div key={i} className="h-40 bg-gray-100 rounded-3xl animate-pulse" />)}
+                    </div>
+                ) : isError ? (
+                    <div className="py-16 text-center bg-rose-50 border border-rose-100 rounded-3xl space-y-3">
+                        <XCircle size={36} className="mx-auto text-rose-500" />
+                        <p className="text-xs font-black text-rose-900 uppercase tracking-widest">Failed to load payments</p>
+                        <button onClick={() => refetch()} className="px-4 h-9 bg-rose-600 text-white rounded-xl text-xs font-bold">Retry</button>
+                    </div>
+                ) : filteredPayments.length === 0 ? (
+                    <div className="py-20 text-center opacity-60">
+                        <SearchX size={48} className="mx-auto mb-4 text-gray-300" />
+                        <p className="text-xs font-black uppercase tracking-widest text-green-950">No transactions found</p>
                     </div>
                 ) : (
-                    <AnimatePresence mode="wait">
-                        {payments.map((txn: any) => (
-                            <motion.div 
-                                initial={{ opacity: 0, y: 10 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                key={txn.id}
-                                className="bg-white rounded-[2.5rem] border border-gray-50 shadow-sm overflow-hidden"
-                            >
-                                <div className="p-6">
-                                    <div className="flex items-start justify-between mb-5">
-                                        <div className="flex items-center gap-4">
-                                            <div className="w-12 h-12 bg-gray-950 text-white rounded-2xl flex items-center justify-center">
-                                                <DollarSign size={24} className="text-brand-400" />
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        <AnimatePresence mode="popLayout">
+                            {filteredPayments.map((txn: any) => {
+                                const displayRef = txn.mpesa_id || txn.ref || `REF-${txn.id}`;
+                                const paidDate = txn.paid_at ? new Date(txn.paid_at) : null;
+                                const paidLabel = paidDate && !Number.isNaN(paidDate.getTime())
+                                    ? paidDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+                                    : 'Pending settlement';
+
+                                return (
+                                    <motion.div
+                                        initial={{ opacity: 0, y: 10 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        key={txn.id}
+                                        className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden flex flex-col"
+                                    >
+                                        <div className="p-5 flex-1">
+                                            <div className="flex items-start justify-between gap-2 mb-4">
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    <div className="w-11 h-11 bg-green-950 text-white rounded-xl flex items-center justify-center shrink-0">
+                                                        <DollarSign size={20} className="text-brand-400" />
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <h4 className="text-xs font-black text-green-950 uppercase tracking-tight truncate">
+                                                            {activeTab === 'fees' ? (txn.trader_name || 'Trader') : (txn.resident || 'Resident')}
+                                                        </h4>
+                                                        <div className="flex items-center gap-1.5 mt-0.5">
+                                                            <span className="font-mono text-[10px] font-bold text-text-muted uppercase truncate">
+                                                                {displayRef}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleCopy(displayRef)}
+                                                                className="text-brand-600 hover:text-brand-700 active:scale-90 transition-all shrink-0"
+                                                                aria-label="Copy reference"
+                                                            >
+                                                                <Copy size={12} />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <span className={cn(
+                                                    "px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border shrink-0",
+                                                    getStatusStyles(txn.status)
+                                                )}>
+                                                    {txn.status}
+                                                </span>
                                             </div>
-                                            <div>
-                                                <h4 className="text-xs font-black text-green-950 uppercase tracking-tight">
-                                                    {activeTab === 'fees' ? txn.trader_name : txn.resident}
-                                                </h4>
-                                                <div className="flex items-center gap-2 mt-0.5">
-                                                    <span className="font-mono text-[9px] font-black text-text-muted uppercase tracking-tighter">
-                                                        {txn.mpesa_id}
-                                                    </span>
-                                                    <button className="text-brand-600 active:scale-90 transition-all">
-                                                        <Copy size={12} />
-                                                    </button>
+
+                                            <div className="grid grid-cols-2 gap-3">
+                                                <div className="bg-gray-50 p-3 rounded-xl border border-gray-100/50">
+                                                    <p className="text-[9px] font-bold text-text-muted uppercase tracking-wider mb-1">Purpose</p>
+                                                    <p className="text-xs font-black text-green-950 truncate">
+                                                        {activeTab === 'fees' ? `${txn.period || 'Monthly'} Levy` : (txn.product || txn.code || 'Reservation')}
+                                                    </p>
+                                                </div>
+                                                <div className="bg-brand-50/40 p-3 rounded-xl border border-brand-100/40">
+                                                    <p className="text-[9px] font-bold text-brand-700 uppercase tracking-wider mb-1">Amount</p>
+                                                    <p className="text-xs font-black font-mono text-green-950">
+                                                        KES {Number(txn.amount || 0).toLocaleString()}
+                                                    </p>
                                                 </div>
                                             </div>
                                         </div>
-                                        <span className={cn(
-                                            "px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border",
-                                            getStatusStyles(txn.status)
-                                        )}>
-                                            {txn.status}
-                                        </span>
-                                    </div>
-
-                                    <div className="grid grid-cols-2 gap-4 mb-6">
-                                        <div className="bg-gray-50 p-3 rounded-2xl border border-gray-100/50">
-                                            <p className="text-[8px] font-black text-text-muted uppercase tracking-widest mb-1 leading-none">Purpose</p>
-                                            <p className="text-[10px] font-black text-green-950 truncate">
-                                                {activeTab === 'fees' ? `${txn.period} Levy` : txn.product}
-                                            </p>
+                                        <div className="bg-gray-50/80 px-5 py-3 flex justify-between items-center border-t border-gray-100">
+                                            <span className="text-[10px] font-semibold text-text-secondary">
+                                                {paidLabel}
+                                            </span>
+                                            <span className="text-[10px] font-bold text-brand-600 uppercase tracking-wider">
+                                                {activeTab === 'fees' ? (txn.stall ? `Stall ${txn.stall}` : 'Market Fee') : (txn.trader || 'Escrow')}
+                                            </span>
                                         </div>
-                                        <div className="bg-brand-50/30 p-3 rounded-2xl border border-brand-100/30">
-                                            <p className="text-[8px] font-black text-brand-700 uppercase tracking-widest mb-1 leading-none">Amount</p>
-                                            <p className="text-xs font-black text-green-950">
-                                                KES {txn.amount.toLocaleString()}
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex gap-2">
-                                        <button className="flex-1 h-11 bg-gray-50 text-text-secondary rounded-2xl flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest active:scale-95 transition-all">
-                                            <FileText size={14} /> Audit Trail
-                                        </button>
-                                        {txn.status === 'completed' && activeTab === 'reservations' && (
-                                            <button className="flex-1 h-11 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest active:scale-95 transition-all">
-                                                <Repeat size={14} /> Refund
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                                <div className="bg-gray-50/80 px-6 py-3 flex justify-between items-center border-t border-gray-100">
-                                    <span className="text-[9px] font-black text-text-muted uppercase tracking-widest italic">
-                                        Settled {new Date(txn.paid_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                    </span>
-                                    <div className="flex items-center gap-1 text-brand-600">
-                                        <span className="text-[9px] font-black uppercase tracking-widest">Verify Ledger</span>
-                                        <ChevronRight size={14} />
-                                    </div>
-                                </div>
-                            </motion.div>
-                        ))}
-                    </AnimatePresence>
+                                    </motion.div>
+                                );
+                            })}
+                        </AnimatePresence>
+                    </div>
                 )}
 
                 {/* Pagination Controls */}
                 {meta && meta.last_page > 1 && (
                     <div className="flex items-center justify-between mt-8 mb-4">
-                        <button 
+                        <button
                             disabled={page === 1}
                             onClick={() => setPage(p => Math.max(1, p - 1))}
-                            className="h-10 px-4 bg-white border border-gray-100 rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
+                            className="h-10 px-4 bg-white border border-gray-200 rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
                         >
                             Previous
                         </button>
                         <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">
                             Page {page} of {meta.last_page}
                         </span>
-                        <button 
+                        <button
                             disabled={page === meta.last_page}
                             onClick={() => setPage(p => Math.min(meta.last_page, p + 1))}
-                            className="h-10 px-4 bg-white border border-gray-100 rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
+                            className="h-10 px-4 bg-white border border-gray-200 rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
                         >
                             Next
                         </button>
                     </div>
                 )}
-            </div>
-
-            {/* ── Global Fiscal Actions ── */}
-            <div className="fixed bottom-24 right-4 z-40 flex flex-col gap-3">
-                <button className="w-14 h-14 bg-white text-gray-950 rounded-full shadow-2xl flex items-center justify-center active:scale-90 transition-all border-4 border-gray-50">
-                    <Download size={24} />
-                </button>
-                <button className="w-14 h-14 bg-brand-600 text-white rounded-full shadow-2xl flex items-center justify-center active:scale-90 transition-all border-4 border-white">
-                    <Filter size={24} />
-                </button>
             </div>
         </div>
     );

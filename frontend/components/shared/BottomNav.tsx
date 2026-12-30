@@ -58,7 +58,7 @@ export default function BottomNav() {
         { 
             icon: Ticket, 
             label: t('nav.reservations'), 
-            path: user?.role === 'trader' ? '/trader/reservations' : '/reservations', 
+            path: user?.role === 'admin' ? '/admin/reservations' : user?.role === 'trader' ? '/trader/reservations' : '/reservations', 
             roles: ['resident', 'trader', 'admin'] 
         },
         { icon: ShoppingCart, label: t('nav.cart'), path: '#cart', roles: ['resident'], isCart: true },

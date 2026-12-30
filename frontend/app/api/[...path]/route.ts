@@ -26,6 +26,7 @@ interface MockStore {
   settings: any[];
   searchAliases: any[];
   auditLogs: any[];
+  reports: any[];
   maintenanceMode: boolean;
   nextId: number;
 }
@@ -619,6 +620,27 @@ function createInitialStore(): MockStore {
     { id: 2, action: 'notice.created', user_name: 'Grace Otieno', description: 'Published Saturday Cleaning Drive notice', created_at: nowIso(-86400 * 1000) },
   ];
 
+  const reports = [
+    {
+      id: 1,
+      title: 'Monthly Revenue Summary',
+      type: 'revenue',
+      format: 'pdf',
+      start_date: nowIso(-86400 * 30 * 1000).slice(0, 10),
+      end_date: ts.slice(0, 10),
+      created_at: nowIso(-86400 * 2 * 1000),
+    },
+    {
+      id: 2,
+      title: 'Market Activity Audit',
+      type: 'activity',
+      format: 'xlsx',
+      start_date: nowIso(-86400 * 7 * 1000).slice(0, 10),
+      end_date: ts.slice(0, 10),
+      created_at: nowIso(-86400 * 1000),
+    },
+  ];
+
   return {
     users,
     regions,
@@ -643,6 +665,7 @@ function createInitialStore(): MockStore {
     settings,
     searchAliases,
     auditLogs,
+    reports,
     maintenanceMode: false,
     nextId: 100,
   };
@@ -1171,7 +1194,54 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     store.complaints.unshift(item);
     return ok(item, 'Complaint submitted', 201);
   }
-  if (path === '/reports' && method === 'GET') return ok([]);
+  if (path === '/reports' && method === 'GET') {
+    if (!Array.isArray(store.reports)) store.reports = [];
+    return ok(store.reports);
+  }
+  if (path === '/reports/activity' && method === 'POST') {
+    if (!Array.isArray(store.reports)) store.reports = [];
+    const body = await parseBody(req);
+    const typeLabel: Record<string, string> = {
+      revenue: 'Financial Revenue Report',
+      activity: 'Market Activity Report',
+      audit: 'Security Audit Report',
+    };
+    const rType = String(body.type || 'activity');
+    const report = {
+      id: store.nextId++,
+      title: body.title || `${typeLabel[rType] || 'System Report'} (${body.end_date || nowIso().slice(0, 10)})`,
+      type: rType,
+      format: body.format === 'xlsx' ? 'xlsx' : 'pdf',
+      start_date: body.start_date || nowIso(-86400 * 30 * 1000).slice(0, 10),
+      end_date: body.end_date || nowIso().slice(0, 10),
+      created_at: nowIso(),
+    };
+    store.reports.unshift(report);
+    return ok(report, 'Report generated successfully', 201);
+  }
+  const reportDownloadMatch = path.match(/^\/reports\/(\d+)\/download$/);
+  if (reportDownloadMatch && method === 'GET') {
+    const report = (store.reports || []).find((r) => r.id === Number(reportDownloadMatch[1]));
+    if (!report) return fail('Report not found', 404);
+    const csvRows = [
+      ['Title', 'Type', 'Format', 'Start Date', 'End Date', 'Generated At'].join(','),
+      [report.title, report.type, report.format, report.start_date, report.end_date, report.created_at]
+        .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`)
+        .join(','),
+    ].join('\n');
+    return new NextResponse(csvRows, {
+      status: 200,
+      headers: {
+        'Content-Type': report.format === 'xlsx' ? 'text/csv; charset=utf-8' : 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${String(report.title).replace(/\s+/g, '_')}.${report.format}"`,
+      },
+    });
+  }
+  const reportDeleteMatch = path.match(/^\/reports\/(\d+)$/);
+  if (reportDeleteMatch && method === 'DELETE') {
+    store.reports = (store.reports || []).filter((r) => r.id !== Number(reportDeleteMatch[1]));
+    return ok(null, 'Report deleted');
+  }
 
   if (path === '/trader/me' && method === 'GET') return ok(store.traders[0]);
   if (path === '/trader/setup' || path === '/trader/update') {
@@ -1340,11 +1410,245 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   if (path === '/admin/users' || path.startsWith('/admin/users')) return ok(paginate(store.users, req));
   if (path === '/admin/allocations') return ok(store.allocations);
   if (path === '/admin/applications' || path.startsWith('/admin/applications')) return ok(store.applications);
-  if (path === '/admin/fees/delinquents') return ok(store.marketFees.filter((f) => f.status === 'unpaid').map((f) => f.trader));
+  if (path === '/admin/fees/stats' && method === 'GET') {
+    const totalTarget = store.marketFees.reduce((s, f) => s + Number(f.amount || 0), 0);
+    const totalCollected = store.marketFees.filter((f) => f.status === 'paid').reduce((s, f) => s + Number(f.amount || 0), 0);
+    const unpaidTraders = new Set(store.marketFees.filter((f) => f.status === 'unpaid').map((f) => f.trader_id));
+    return ok({
+      total_target: totalTarget,
+      total_collected: totalCollected,
+      collection_rate: totalTarget > 0 ? Math.round((totalCollected / totalTarget) * 100) : 0,
+      delinquent_count: unpaidTraders.size,
+      wallet_float: store.walletTransactions
+        .filter((tx) => tx.type === 'credit')
+        .reduce((s, tx) => s + Number(tx.amount || 0), 0),
+    });
+  }
+  if (path === '/admin/fees/transactions' && method === 'GET') {
+    const items = store.walletTransactions.map((tx, idx) => ({
+      id: tx.id,
+      type: tx.type,
+      amount: Number(tx.amount || 0),
+      description: tx.description,
+      status: tx.status || 'completed',
+      wallet: {
+        trader: {
+          business_name: store.traders[idx % store.traders.length]?.business_name || 'System Level',
+        },
+      },
+      created_at: tx.created_at,
+    }));
+    return ok(paginate(items, req));
+  }
+  if (path === '/admin/fees/delinquents' && method === 'GET') {
+    const debtByTrader = new Map<number, { trader: any; debt: number; unpaid_count: number }>();
+    for (const fee of store.marketFees) {
+      if (fee.status !== 'unpaid') continue;
+      const trader = fee.trader || store.traders.find((t) => t.id === fee.trader_id);
+      if (!trader) continue;
+      const existing = debtByTrader.get(trader.id);
+      if (existing) {
+        existing.debt += Number(fee.amount || 0);
+        existing.unpaid_count += 1;
+      } else {
+        debtByTrader.set(trader.id, {
+          trader,
+          debt: Number(fee.amount || 0),
+          unpaid_count: 1,
+        });
+      }
+    }
+    return ok(Array.from(debtByTrader.values()).map(({ trader, debt, unpaid_count }) => ({
+      ...trader,
+      debt,
+      unpaid_count,
+    })));
+  }
+  if (path === '/admin/fees/update-rate' && method === 'POST') {
+    const body = await parseBody(req);
+    const market = store.markets.find((m) => m.id === Number(body.target_id));
+    if (market) {
+      if (body.monthly_fee !== undefined) market.default_monthly_fee = Number(body.monthly_fee);
+      if (body.daily_fee !== undefined) market.default_daily_fee = Number(body.daily_fee);
+      if (body.weekly_fee !== undefined) market.default_weekly_fee = Number(body.weekly_fee);
+      if (body.is_fee_enabled !== undefined) market.is_fee_enabled = Boolean(body.is_fee_enabled);
+    }
+    return ok(market || {}, 'Market fee rates updated');
+  }
+  if (path === '/admin/fees/update-global-rate' && method === 'POST') {
+    const body = await parseBody(req);
+    store.markets.forEach((m) => {
+      if (body.monthly_fee !== undefined) m.default_monthly_fee = Number(body.monthly_fee);
+      if (body.daily_fee !== undefined) m.default_daily_fee = Number(body.daily_fee);
+      if (body.weekly_fee !== undefined) m.default_weekly_fee = Number(body.weekly_fee);
+      if (body.is_fee_enabled !== undefined) m.is_fee_enabled = Boolean(body.is_fee_enabled);
+    });
+    return ok(null, 'Global fee rates updated');
+  }
+  if (path === '/admin/stalls/bulk-update-fees' && method === 'POST') {
+    return ok({ updated: store.stalls.length }, 'Fiscal audit propagated across all stalls.');
+  }
   if (path === '/admin/fees' || path.startsWith('/admin/fees')) return ok(store.marketFees);
-  if (path === '/admin/payments' || path.startsWith('/admin/payments')) return ok(store.payments);
-  if (path === '/admin/reviews' || path.startsWith('/admin/reviews')) return ok(store.reviews);
-  if (path === '/admin/reservations' || path.startsWith('/admin/reservations')) return ok(store.reservations);
+  if (path === '/admin/payments' && method === 'GET') {
+    const url = new URL(req.url);
+    const type = url.searchParams.get('type') === 'reservations' ? 'reservations' : 'fees';
+    const page = Math.max(1, Number(url.searchParams.get('page') || 1));
+    const perPage = Math.max(1, Number(url.searchParams.get('per_page') || 15));
+
+    const allItems = type === 'fees'
+      ? store.marketFees.map((f) => ({
+          id: f.id,
+          ref: `FEE-${f.id}`,
+          mpesa_id: f.status === 'paid' ? `QJK${8000 + f.id}FEE` : null,
+          trader_name: f.trader?.business_name || store.traders.find((t) => t.id === f.trader_id)?.business_name || 'Trader',
+          stall: store.stalls.find((s) => s.id === f.trader?.stall_id)?.stall_number || 'A1',
+          period: f.period,
+          amount: Number(f.amount || 0),
+          paid_at: f.paid_at || null,
+          status: f.status === 'paid' ? 'completed' : 'pending',
+        }))
+      : store.reservations.map((r) => {
+          const matchedPayment = store.payments.find((p) => p.reservation_id === r.id);
+          return {
+            id: r.id,
+            ref: `RES-${r.id}`,
+            code: r.reservation_code,
+            resident: r.resident?.name || store.users.find((u) => u.id === r.resident_id)?.name || 'Resident',
+            trader: r.trader?.business_name || store.traders.find((t) => t.id === r.trader_id)?.business_name || 'Trader',
+            product: r.product?.name || store.products.find((p) => p.id === r.product_id)?.name || 'Order Item',
+            amount: Number(r.total_amount || 0),
+            paid_at: matchedPayment?.paid_at || (r.status !== 'pending' ? r.created_at : null),
+            status: matchedPayment?.status || (r.status === 'completed' || r.status === 'ready' || r.status === 'paid' ? 'completed' : r.status === 'cancelled' ? 'failed' : 'pending'),
+            mpesa_id: matchedPayment?.mpesa_transaction_id || (r.status !== 'pending' ? `QJK${8100 + r.id}RES` : null),
+          };
+        });
+
+    const total = allItems.length;
+    const lastPage = Math.max(1, Math.ceil(total / perPage));
+    const slice = allItems.slice((page - 1) * perPage, page * perPage);
+    const totalVolume = allItems
+      .filter((i) => i.status === 'completed')
+      .reduce((s, i) => s + Number(i.amount || 0), 0);
+    const pendingCount = allItems.filter((i) => i.status === 'pending').length;
+
+    return ok({
+      data: slice,
+      summary: {
+        total_volume: totalVolume,
+        pending_count: pendingCount,
+      },
+      meta: {
+        current_page: page,
+        last_page: lastPage,
+        per_page: perPage,
+        total,
+      },
+    });
+  }
+  if (path.startsWith('/admin/payments')) return ok(store.payments);
+  if (path === '/admin/reviews/stats' && method === 'GET') {
+    const total = store.reviews.length;
+    const avg = total > 0
+      ? Math.round((store.reviews.reduce((s, r) => s + Number(r.rating || 0), 0) / total) * 10) / 10
+      : 0;
+    const flagged = store.reviews.filter((r) => r.is_visible === false).length;
+    return ok({ avg_rating: avg, flagged, total });
+  }
+  const reviewToggleMatch = path.match(/^\/admin\/reviews\/(\d+)\/toggle-visibility$/);
+  if (reviewToggleMatch && method === 'POST') {
+    const review = store.reviews.find((r) => r.id === Number(reviewToggleMatch[1]));
+    if (!review) return fail('Review not found', 404);
+    review.is_visible = review.is_visible === false ? true : false;
+    return ok(review, review.is_visible ? 'Review restored' : 'Review hidden');
+  }
+  const reviewDeleteMatch = path.match(/^\/admin\/reviews\/(\d+)$/);
+  if (reviewDeleteMatch && method === 'DELETE') {
+    store.reviews = store.reviews.filter((r) => r.id !== Number(reviewDeleteMatch[1]));
+    return ok(null, 'Review deleted');
+  }
+  if (path === '/admin/reviews' || path.startsWith('/admin/reviews')) {
+    return ok(store.reviews.map((r) => ({
+      id: r.id,
+      resident: typeof r.resident === 'string' ? r.resident : (r.resident?.name || store.users.find((u) => u.id === r.resident_id)?.name || 'Unknown Resident'),
+      trader: typeof r.trader === 'string' ? r.trader : (r.trader?.business_name || store.traders.find((t) => t.id === r.trader_id)?.business_name || 'Unknown Trader'),
+      rating: Number(r.rating || 0),
+      comment: r.comment || '',
+      is_visible: r.is_visible !== false,
+      created_at: r.created_at,
+      verified: Boolean(r.reservation_id ?? true),
+    })));
+  }
+  if (path === '/admin/reservations/stats' && method === 'GET') {
+    const activeStatuses = new Set(['pending', 'paid', 'ready']);
+    const revOrders = store.reservations.filter((r) => ['paid', 'ready', 'completed'].includes(r.status));
+    const productRev = revOrders.reduce((s, r) => s + Number(r.unit_price || 0) * Number(r.quantity || 1), 0);
+    const deliveryRev = revOrders.reduce((s, r) => s + Number(r.delivery_fee || 0), 0);
+    const serviceRev = revOrders.reduce((s, r) => s + Number(r.service_fee || 0), 0);
+    const activeRev = store.reservations
+      .filter((r) => activeStatuses.has(r.status))
+      .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+    const totalRev = store.reservations
+      .filter((r) => r.status !== 'cancelled' && r.status !== 'expired')
+      .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+    const pickupReady = store.reservations.filter((r) => r.status === 'ready').length;
+    const cancelledCount = store.reservations.filter((r) => r.status === 'cancelled' || r.status === 'expired').length;
+    const integrity = store.reservations.length > 0
+      ? Math.round(((store.reservations.length - cancelledCount) / store.reservations.length) * 100)
+      : 100;
+    return ok({
+      active_rev: activeRev,
+      product_rev: productRev,
+      delivery_rev: deliveryRev,
+      service_rev: serviceRev,
+      total_rev: totalRev,
+      pickup_ready: pickupReady,
+      integrity,
+    });
+  }
+  if (path === '/admin/reservations/propagate-report' && method === 'POST') {
+    const totalRev = store.reservations
+      .filter((r) => r.status !== 'cancelled' && r.status !== 'expired')
+      .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+    return ok(
+      {
+        summary: {
+          orders_count: store.reservations.length,
+          total_revenue: totalRev,
+          propagated_at: nowIso(),
+        },
+      },
+      `Revenue report propagated for ${store.reservations.length} orders (KES ${totalRev.toLocaleString()}).`
+    );
+  }
+  if (path === '/admin/reservations' || path.startsWith('/admin/reservations')) {
+    const url = new URL(req.url);
+    const statusFilter = url.searchParams.get('status');
+    const filtered = statusFilter && statusFilter !== 'all'
+      ? store.reservations.filter((r) => r.status === statusFilter)
+      : store.reservations;
+    return ok(filtered.map((r) => {
+      const resident = r.resident || store.users.find((u) => u.id === r.resident_id);
+      const trader = r.trader || store.traders.find((t) => t.id === r.trader_id);
+      const product = r.product || store.products.find((p) => p.id === r.product_id);
+      const qty = Number(r.quantity || 1);
+      const unitPrice = Number(r.unit_price ?? product?.price ?? 0);
+      return {
+        id: r.id,
+        reservation_code: r.reservation_code,
+        resident: resident ? { id: resident.id, name: resident.name } : null,
+        trader: trader ? { id: trader.id, business_name: trader.business_name } : null,
+        product: product ? { id: product.id, name: product.name } : null,
+        quantity: qty,
+        status: r.status,
+        total_amount: Number(r.total_amount || 0),
+        product_subtotal: unitPrice * qty,
+        delivery_fee: Number(r.delivery_fee || 0),
+        service_fee: Number(r.service_fee || 0),
+        pickup_deadline: r.pickup_deadline || null,
+        created_at: r.created_at,
+      };
+    }));
+  }
   if (path === '/admin/regions') return ok(store.regions);
   if (path === '/admin/counties') return ok(store.counties);
   if (path === '/admin/centers') return ok(store.centers);

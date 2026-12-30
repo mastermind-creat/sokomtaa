@@ -56,17 +56,17 @@ const [isMarketFeeEnabled, setIsMarketFeeEnabled] = useState<boolean>(true);
 
 const { data: statsData, isLoading: statsLoading } = useQuery<{ total_collected: number; collection_rate: number; delinquent_count: number }>({
     queryKey: ['admin-fee-stats'],
-    queryFn: () => api.get('/admin/fees/stats').then((res: any) => res.data),
+    queryFn: () => api.get('/admin/fees/stats').then((res: any) => (res?.data && !Array.isArray(res.data) ? res.data : {})),
 });
 
-const { data: delinquents = [], isLoading: delinquentsLoading } = useQuery<MarketFee[]>({
+const { data: delinquents = [], isLoading: delinquentsLoading } = useQuery<any[]>({
     queryKey: ['admin-delinquents'],
-    queryFn: () => api.get('/admin/fees/delinquents').then((res: any) => res.data),
+    queryFn: () => api.get('/admin/fees/delinquents').then((res: any) => (Array.isArray(res?.data) ? res.data : [])),
 });
 
-const { data: transactions = [], isLoading: transactionsLoading } = useQuery<MarketFee[]>({
+const { data: transactions = [], isLoading: transactionsLoading } = useQuery<any[]>({
     queryKey: ['admin-transactions'],
-    queryFn: () => api.get('/admin/fees/transactions').then((res: any) => res.data),
+    queryFn: () => api.get('/admin/fees/transactions').then((res: any) => (Array.isArray(res?.data) ? res.data : Array.isArray(res?.data?.data) ? res.data.data : [])),
 });
 
 React.useEffect(() => {
@@ -80,7 +80,7 @@ React.useEffect(() => {
 
 const { data: markets = [], isLoading: marketsLoading } = useQuery<Market[]>({
     queryKey: ['admin-markets-rates'],
-    queryFn: () => api.get('/admin/markets').then((res: any) => res.data),
+    queryFn: () => api.get('/admin/markets').then((res: any) => (Array.isArray(res?.data) ? res.data : [])),
     enabled: activeTab === 'rates'
 });
 
@@ -109,7 +109,7 @@ const propagateFeesMutation = useMutation({
         return api.post('/admin/stalls/bulk-update-fees', { all: true });
     },
     onSuccess: (res: any) => {
-        toast.success(res.data.message || 'Fiscal audit propagated successfully.');
+        toast.success(res?.message || res?.data?.message || 'Fiscal audit propagated successfully.');
     },
     onError: () => {
         toast.error('Failed to propagate fiscal audit.');
@@ -321,7 +321,7 @@ return (
                                             <h4 className="text-lg font-black text-green-950 uppercase tracking-tight leading-none mb-1.5">{trader.business_name}</h4>
                                             <div className="flex items-center gap-2">
                                                 <div className="w-2 h-2 rounded-full bg-rose-500" />
-                                                <p className="text-[10px] font-black text-rose-700 uppercase tracking-widest">ARREARS: KES {Number(trader.debt || 4500).toLocaleString()}</p>
+                                                <p className="text-[10px] font-black text-rose-700 uppercase tracking-widest">ARREARS: KES {Number(trader.debt || 0).toLocaleString()}</p>
                                             </div>
                                         </div>
                                     </div>
@@ -329,11 +329,11 @@ return (
                                     {/* Debt Aging Strip */}
                                     <div className="space-y-2 mb-8">
                                         <div className="flex justify-between text-[9px] font-black text-text-muted uppercase tracking-widest">
-                                            <span>Debt Maturation</span>
-                                            <span className="text-rose-600">42 Days Past Due</span>
+                                            <span>Unpaid Status</span>
+                                            <span className="text-rose-600">{trader.unpaid_count ? `${trader.unpaid_count} unpaid period(s)` : 'Overdue'}</span>
                                         </div>
                                         <div className="h-2 w-full bg-gray-50 rounded-full overflow-hidden border border-gray-100">
-                                            <div className="h-full w-[85%] bg-rose-500 rounded-full shadow-lg shadow-rose-500/20" />
+                                            <div className="h-full w-[75%] bg-rose-500 rounded-full shadow-lg shadow-rose-500/20" />
                                         </div>
                                     </div>
 
@@ -378,7 +378,7 @@ return (
                                 <div className="grid grid-cols-2 gap-4 mb-8">
                                     <div className="bg-white/5 border border-white/10 p-4 rounded-2xl backdrop-blur-sm">
                                         <p className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-1">Total Collected</p>
-                                        <p className="text-xl font-black text-brand-400">KES {statsData?.total_collected.toLocaleString() || '0'}</p>
+                                        <p className="text-xl font-black text-brand-400">KES {Number(statsData?.total_collected || 0).toLocaleString()}</p>
                                     </div>
                                     <div className="bg-white/5 border border-white/10 p-4 rounded-2xl backdrop-blur-sm">
                                         <p className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-1">Efficiency</p>
@@ -470,7 +470,8 @@ return (
                                         </div>
                                         <button 
                                             onClick={() => setEditingMarket(market)}
-                                            className="w-10 h-10 bg-gray-50 text-gray-400 rounded-xl flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all hover:bg-brand-50 hover:text-brand-600"
+                                            className="w-10 h-10 bg-gray-50 text-gray-500 rounded-xl flex items-center justify-center transition-all hover:bg-brand-50 hover:text-brand-600 active:scale-95"
+                                            aria-label={`Edit fees for ${market.name}`}
                                         >
                                             <Edit2 size={16} />
                                         </button>

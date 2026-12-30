@@ -17,9 +17,11 @@ import api from '@/lib/api';
 import { ApiResponse, Report } from '@/types';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
+import { toast } from 'sonner';
 
 export default function ReportList() {
     const queryClient = useQueryClient();
+    const [confirmDeleteId, setConfirmDeleteId] = React.useState<number | null>(null);
 
     const { data: reportsData, isLoading } = useQuery<ApiResponse<any>>({
         queryKey: ['reports'],
@@ -31,8 +33,11 @@ export default function ReportList() {
     const deleteMutation = useMutation({
         mutationFn: (id: number) => api.delete(`/reports/${id}`),
         onSuccess: () => {
+            setConfirmDeleteId(null);
+            toast.success('Report deleted');
             queryClient.invalidateQueries({ queryKey: ['reports'] });
-        }
+        },
+        onError: () => toast.error('Failed to delete report'),
     });
 
     const getIcon = (type: string, format: string) => {
@@ -94,7 +99,7 @@ export default function ReportList() {
                                             link.remove();
                                         } catch (error) {
                                             console.error('Download failed', error);
-                                            alert('Failed to download report.');
+                                            toast.error('Failed to download report.');
                                         }
                                     }}
                                     className="w-10 h-10 bg-brand-50 text-brand-600 rounded-xl flex items-center justify-center hover:bg-brand-600 hover:text-white transition-all shadow-sm"
@@ -102,17 +107,25 @@ export default function ReportList() {
                                 >
                                     <Download size={18} />
                                 </button>
-                                <button
-                                    onClick={() => {
-                                        if (confirm('Are you sure you want to delete this report?')) {
-                                            deleteMutation.mutate(report.id);
-                                        }
-                                    }}
-                                    className="w-10 h-10 bg-rose-50 text-rose-600 rounded-xl flex items-center justify-center hover:bg-rose-600 hover:text-white transition-all shadow-sm"
-                                    title="Delete"
-                                >
-                                    <Trash2 size={18} />
-                                </button>
+                                {confirmDeleteId === report.id ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => deleteMutation.mutate(report.id)}
+                                        disabled={deleteMutation.isPending}
+                                        className="h-10 px-3 bg-rose-600 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-all"
+                                    >
+                                        Confirm
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(report.id)}
+                                        className="w-10 h-10 bg-rose-50 text-rose-600 rounded-xl flex items-center justify-center hover:bg-rose-600 hover:text-white transition-all shadow-sm"
+                                        title="Delete"
+                                    >
+                                        <Trash2 size={18} />
+                                    </button>
+                                )}
                             </div>
                         </motion.div>
                     ))

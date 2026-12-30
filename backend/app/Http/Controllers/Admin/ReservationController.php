@@ -33,16 +33,16 @@ class ReservationController extends Controller
                     'id' => $r->id,
                     'reservation_code' => $r->reservation_code,
                     'resident' => [
-                        'id' => $r->resident->id,
-                        'name' => $r->resident->name,
+                        'id' => $r->resident?->id,
+                        'name' => $r->resident?->name ?? 'Unknown Resident',
                     ],
                     'trader' => [
-                        'id' => $r->trader->id,
-                        'business_name' => $r->trader->business_name,
+                        'id' => $r->trader?->id,
+                        'business_name' => $r->trader?->business_name ?? 'Unknown Trader',
                     ],
                     'product' => [
-                        'id' => $r->product->id,
-                        'name' => $r->product->name,
+                        'id' => $r->product?->id,
+                        'name' => $r->product?->name ?? 'Removed Product',
                     ],
                     'quantity'        => $r->quantity,
                     'status'          => $r->status,

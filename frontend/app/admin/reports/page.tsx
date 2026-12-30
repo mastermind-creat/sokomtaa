@@ -15,12 +15,13 @@ import {
     CheckCircle2,
     GanttChartSquare,
     PieChart,
-    Search
+    Search,
+    ShieldCheck
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
 import api from '@/lib/api';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 
 export default function AdminReportsPage() {
     const router = useRouter();
@@ -34,6 +35,13 @@ export default function AdminReportsPage() {
     const [startDate, setStartDate] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]);
     const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
 
+    const { data: revStatsRaw } = useQuery<any>({
+        queryKey: ['admin-reservations-stats'],
+        queryFn: () => api.get('/admin/reservations/stats'),
+    });
+    const revStats = revStatsRaw?.data && !Array.isArray(revStatsRaw.data) ? revStatsRaw.data : {};
+    const totalRev = Number(revStats.total_rev ?? revStats.active_rev ?? 0);
+
     const handleGenerate = async () => {
         setIsGenerating(true);
         try {
@@ -43,16 +51,17 @@ export default function AdminReportsPage() {
                 start_date: startDate,
                 end_date: endDate
             });
-            
+
             setShowSuccess(true);
+            toast.success('Report generated and saved to archive.');
             queryClient.invalidateQueries({ queryKey: ['reports'] });
-            
+
             setTimeout(() => {
                 setShowSuccess(false);
             }, 3000);
         } catch (error) {
             console.error('Failed to generate report:', error);
-            alert('Failed to generate report. Please try again.');
+            toast.error('Failed to generate report. Please try again.');
         } finally {
             setIsGenerating(false);
         }
@@ -76,36 +85,38 @@ export default function AdminReportsPage() {
                                 <span className="bg-brand-100 text-brand-700 text-[10px] font-black uppercase tracking-[0.2em] px-4 py-1.5 rounded-full border border-brand-200">
                                     Administrative Oversight
                                 </span>
-                                <h1 className="text-4xl lg:text-6xl font-black text-green-950 tracking-tight mt-2 italic">System Reports</h1>
+                                <h1 className="text-2xl sm:text-4xl lg:text-5xl font-black text-green-950 tracking-tight mt-2">System Reports</h1>
                             </div>
                         </div>
-                        <p className="text-lg text-text-secondary font-medium max-w-2xl leading-relaxed">
+                        <p className="text-sm sm:text-base text-text-secondary font-medium max-w-2xl leading-relaxed">
                             Monitor county-wide revenue, market occupancy, and system audit logs through comprehensive, verifiable reports.
                         </p>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
-                        <div className="bg-green-950 p-6 rounded-[2.5rem] text-white shadow-2xl relative overflow-hidden group">
-                             <div className="absolute top-0 right-0 p-6 opacity-10 group-hover:rotate-12 transition-transform">
-                                <TrendingUp size={64} />
+                    <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                        <div className="bg-green-950 p-5 sm:p-6 rounded-3xl text-white shadow-xl relative overflow-hidden group">
+                             <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:rotate-12 transition-transform">
+                                <TrendingUp size={48} />
                             </div>
-                            <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-brand-300">Revenue Logs</h4>
-                            <p className="text-2xl font-black mt-1 font-mono">KES 1.2M+</p>
+                            <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-brand-300">Active Revenue</h4>
+                            <p className="text-lg sm:text-2xl font-black mt-1 font-mono">
+                                KES {totalRev >= 1000 ? `${(totalRev / 1000).toFixed(1)}K` : totalRev.toLocaleString()}
+                            </p>
                         </div>
-                        <div className="bg-brand-50 p-6 rounded-[2.5rem] border border-brand-100 relative overflow-hidden group">
-                            <div className="absolute top-0 right-0 p-6 opacity-10 group-hover:-rotate-12 transition-transform">
-                                <PieChart size={64} className="text-brand-600" />
+                        <div className="bg-brand-50 p-5 sm:p-6 rounded-3xl border border-brand-100 relative overflow-hidden group">
+                            <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:-rotate-12 transition-transform">
+                                <PieChart size={48} className="text-brand-600" />
                             </div>
                             <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-brand-700">Audit Status</h4>
-                            <p className="text-2xl font-black mt-1 font-mono text-green-950">Active</p>
+                            <p className="text-lg sm:text-2xl font-black mt-1 font-mono text-green-950">Active</p>
                         </div>
                     </div>
                 </section>
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10">
                     {/* Control Panel */}
-                    <div className="lg:col-span-5 xl:col-span-4 space-y-8">
-                        <div className="bg-white p-10 rounded-[3rem] border border-gray-100 shadow-2xl space-y-10">
+                    <div className="lg:col-span-5 xl:col-span-4 space-y-6">
+                        <div className="bg-white p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-sm space-y-8">
                             <div>
                                 <h3 className="text-lg font-black text-green-950 uppercase tracking-tight flex items-center gap-3">
                                     <GanttChartSquare size={24} className="text-brand-600" />
@@ -239,26 +250,5 @@ export default function AdminReportsPage() {
 
             </div>
         </div>
-    );
-}
-
-// Re-import missing icon
-function ShieldCheck({ size = 18, className = "" }) {
-    return (
-        <svg 
-            xmlns="http://www.w3.org/2000/svg" 
-            width={size} 
-            height={size} 
-            viewBox="0 0 24 24" 
-            fill="none" 
-            stroke="currentColor" 
-            strokeWidth="2" 
-            strokeLinecap="round" 
-            strokeLinejoin="round" 
-            className={className}
-        >
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
-            <path d="m9 12 2 2 4-4" />
-        </svg>
     );
 }
