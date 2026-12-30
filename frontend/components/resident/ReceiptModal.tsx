@@ -23,7 +23,7 @@ export default function ReceiptModal({ reservation, onClose, userRole = 'residen
             // Use fetch directly — the axios interceptor unwraps response.data which
             // corrupts binary blob downloads (produces text/plain instead of application/pdf).
             const token = typeof window !== 'undefined' ? localStorage.getItem('soko_token') : null;
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? '';
+            const apiUrl = process.env.NEXT_PUBLIC_API_URL || '/api';
 
             const response = await fetch(
                 `${apiUrl}/reservations/${reservation.id}/receipt?action=download`,

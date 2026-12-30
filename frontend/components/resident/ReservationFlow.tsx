@@ -55,11 +55,12 @@ export default function ReservationFlow({ product, traderId, onClose }: Reservat
     }, [user]);
 
     // Fetch Settings for Fee Logic (public endpoint — no auth needed)
+    // Note: axios interceptor already returns response.data, so res IS { status, data }
     const { data: settings } = useQuery<Record<string, SystemSetting[]>>({
         queryKey: ['system-settings-public'],
         queryFn: async () => {
-            const res = await api.get('/settings/public');
-            return res.data.data ?? {};
+            const res = await api.get<any, { data?: Record<string, SystemSetting[]> }>('/settings/public');
+            return res?.data ?? {};
         },
         staleTime: 5 * 60 * 1000, // cache 5 min
     });

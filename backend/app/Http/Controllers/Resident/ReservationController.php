@@ -136,30 +136,30 @@ class ReservationController extends Controller
                     $code = 'SM-' . strtoupper(Str::random(6));
                 }
 
-                // Apply service fee only once to the first item in the whole cart if total > threshold
+                // Apply service fee and delivery fee only once to the first item in the cart
                 $currentServiceFee = ($index === 0 && $applyFee) ? $serviceFeeAmount : 0.00;
                 $subtotal = $product->active_price * $itemData['quantity'];
-                
-                // Calculate dynamic delivery fee if requested
+
+                // Calculate dynamic delivery fee once for the entire cart order
                 $deliveryFee = 0.00;
-                if ($request->delivery_option) {
-                    $pickupLat = $product->trader->market?->latitude ?? $product->trader->latitude;
-                    $pickupLng = $product->trader->market?->longitude ?? $product->trader->longitude;
-                    
-                    if ($pickupLat && $pickupLng) {
+                if ($request->delivery_option && $index === 0) {
+                    $pickupLat = (float) ($product->trader->market?->latitude ?? $product->trader->latitude ?? 0);
+                    $pickupLng = (float) ($product->trader->market?->longitude ?? $product->trader->longitude ?? 0);
+
+                    if ($pickupLat != 0.0 && $pickupLng != 0.0) {
                         $distance = $this->deliveryService->calculateDistance(
-                            (float) $pickupLat,
-                            (float) $pickupLng,
+                            $pickupLat,
+                            $pickupLng,
                             (float) $request->delivery_latitude,
                             (float) $request->delivery_longitude
                         );
-                        $deliveryFee = $this->deliveryService->calculateDeliveryFee($distance, $subtotal);
+                        $deliveryFee = $this->deliveryService->calculateDeliveryFee($distance, $totalCartAmount);
                     } else {
-                        // Base default fee if no coordinates, capped by subtotal
-                        $deliveryFee = $this->deliveryService->calculateDeliveryFee(3.0, $subtotal);
+                        // Default 3 km estimate when pickup coordinates are missing or zero
+                        $deliveryFee = $this->deliveryService->calculateDeliveryFee(3.0, $totalCartAmount);
                     }
                 }
-                
+
                 $totalAmount = $subtotal + $currentServiceFee + $deliveryFee;
 
                 $riderFee = 0;
@@ -271,19 +271,19 @@ class ReservationController extends Controller
             $deliveryFee = 0.00;
             if ($request->delivery_option) {
                 $product->load('trader.market');
-                $pickupLat = $product->trader->market?->latitude ?? $product->trader->latitude;
-                $pickupLng = $product->trader->market?->longitude ?? $product->trader->longitude;
-                
-                if ($pickupLat && $pickupLng) {
+                $pickupLat = (float) ($product->trader->market?->latitude ?? $product->trader->latitude ?? 0);
+                $pickupLng = (float) ($product->trader->market?->longitude ?? $product->trader->longitude ?? 0);
+
+                if ($pickupLat != 0.0 && $pickupLng != 0.0) {
                     $distance = $this->deliveryService->calculateDistance(
-                        (float) $pickupLat,
-                        (float) $pickupLng,
+                        $pickupLat,
+                        $pickupLng,
                         (float) $request->delivery_latitude,
                         (float) $request->delivery_longitude
                     );
-                    $deliveryFee = $this->deliveryService->calculateDeliveryFee($distance);
+                    $deliveryFee = $this->deliveryService->calculateDeliveryFee($distance, $subtotal);
                 } else {
-                    $deliveryFee = 100.00; // Base default fee
+                    $deliveryFee = $this->deliveryService->calculateDeliveryFee(3.0, $subtotal);
                 }
             }
             

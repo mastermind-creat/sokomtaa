@@ -8,6 +8,7 @@ const withPWA = withPWAInit({
 });
 
 const nextConfig: NextConfig = {
+  output: 'standalone',
   // Keep dev artifacts apart from build artifacts. When `next dev` and
   // `next build` share .next, the dev server rewrites chunks while the build
   // reads them, which surfaces as "Could not find files for /_error in

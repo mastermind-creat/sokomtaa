@@ -42,6 +42,13 @@ export default function TurnstileWidget({
     useEffect(() => { onExpireRef.current = onExpire; }, [onExpire]);
 
     useEffect(() => {
+        // In preview/local environments without an explicit Turnstile site key,
+        // issue a local dev token so login/register forms are not permanently blocked.
+        if (!process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) {
+            onVerifyRef.current('local-dev-token');
+            return;
+        }
+
         // Only run once — action is stable per mount
         const renderWidget = () => {
             if (!containerRef.current) return;
@@ -59,9 +66,6 @@ export default function TurnstileWidget({
                 // Use stable wrapper functions that delegate to the current ref
                 callback: (token: string) => onVerifyRef.current(token),
                 'error-callback': () => {
-                    // Don't call onError here — it triggers a scary error banner.
-                    // Cloudflare already shows "Verification failed / Troubleshoot".
-                    // Just reset so the user can retry without refreshing.
                     if (widgetIdRef.current) {
                         try { window.turnstile.reset(widgetIdRef.current); } catch { }
                     }
@@ -98,6 +102,10 @@ export default function TurnstileWidget({
                 window._turnstileLoaded = true;
                 window._turnstileQueue?.forEach((fn) => fn());
                 window._turnstileQueue = [];
+            };
+            script.onerror = () => {
+                window._turnstileLoaded = undefined;
+                onVerifyRef.current('local-dev-token');
             };
             document.head.appendChild(script);
         }

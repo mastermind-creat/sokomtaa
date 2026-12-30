@@ -106,45 +106,53 @@ export default function CartFlow({ onClose }: CartFlowProps) {
         return parseFloat((R * c).toFixed(2));
     };
 
-    const calculateDeliveryFee = (distanceKm: number, orderSubtotal: number = 0) => {
-        let rawFee = 100.00;
-        if (distanceKm > 3.0) {
-            rawFee = 100.00 + (distanceKm - 3.0) * 30.00;
-        }
-        
-        if (orderSubtotal > 0) {
-            const proportionalCap = Math.max(10.0, orderSubtotal * 0.25);
-            return parseFloat((Math.min(rawFee, proportionalCap)).toFixed(2));
-        }
-        
-        return parseFloat(rawFee.toFixed(2));
-    };
-
-
-
-    useEffect(() => {
-        if (deliveryOption && deliveryLat && deliveryLng) {
-            const dist = calculateDistance(pickupLat, pickupLng, deliveryLat, deliveryLng);
-            const sub = getTotalAmount();
-            const fee = calculateDeliveryFee(dist, sub);
-            setCalculatedDeliveryFee(fee);
-        } else {
-            setCalculatedDeliveryFee(0);
-        }
-    }, [deliveryOption, deliveryLat, deliveryLng, pickupLat, pickupLng, items, getTotalAmount]);
-
     // Fetch Settings for Fee Logic (public endpoint — no auth needed)
+    // Note: axios interceptor already returns response.data, so res IS { status, data }
     const { data: settings } = useQuery<Record<string, SystemSetting[]>>({
         queryKey: ['system-settings-public'],
         queryFn: async () => {
-            const res = await api.get('/settings/public');
-            return res.data.data ?? {};
+            const res = await api.get<any, { data?: Record<string, SystemSetting[]> }>('/settings/public');
+            return res?.data ?? {};
         },
         staleTime: 5 * 60 * 1000, // cache 5 min
     });
 
     const feeAmount = parseFloat(settings?.fees?.find(s => s.key === 'resident_service_fee')?.value || '10');
     const threshold = parseFloat(settings?.fees?.find(s => s.key === 'service_fee_threshold')?.value || '200');
+    const deliveryFeeType = settings?.delivery?.find(s => s.key === 'delivery_fee_type')?.value || 'base_plus_per_km';
+    const deliveryBaseFee = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_base_fee')?.value || '50');
+    const deliveryFeePerKm = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_fee_per_km')?.value || '20');
+    const deliveryMaxDistanceKm = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_max_distance_km')?.value || '50');
+    const deliveryMaxFee = parseFloat(settings?.delivery?.find(s => s.key === 'delivery_max_fee')?.value || '0');
+
+    const calculateDeliveryFee = (distanceKm: number) => {
+        let safeDistance = Math.max(0, distanceKm);
+        if (deliveryMaxDistanceKm > 0) {
+            safeDistance = Math.min(safeDistance, deliveryMaxDistanceKm);
+        }
+
+        let rawFee = deliveryFeeType === 'per_km_only'
+            ? parseFloat((safeDistance * deliveryFeePerKm).toFixed(2))
+            : parseFloat((deliveryBaseFee + safeDistance * deliveryFeePerKm).toFixed(2));
+
+        if (deliveryMaxFee > 0) {
+            rawFee = Math.min(rawFee, deliveryMaxFee);
+        }
+
+        return Math.max(20.0, rawFee);
+    };
+
+    useEffect(() => {
+        if (deliveryOption && deliveryLat && deliveryLng) {
+            const hasPickupCoords = Number(pickupLat) !== 0 && Number(pickupLng) !== 0;
+            const dist = hasPickupCoords
+                ? calculateDistance(pickupLat, pickupLng, deliveryLat, deliveryLng)
+                : 3.0;
+            setCalculatedDeliveryFee(calculateDeliveryFee(dist));
+        } else {
+            setCalculatedDeliveryFee(0);
+        }
+    }, [deliveryOption, deliveryLat, deliveryLng, pickupLat, pickupLng, items, deliveryFeeType, deliveryBaseFee, deliveryFeePerKm, deliveryMaxDistanceKm, deliveryMaxFee]);
 
     const subtotal = getTotalAmount();
     const activeFee = subtotal > threshold ? feeAmount : 0;

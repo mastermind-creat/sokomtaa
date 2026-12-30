@@ -2,7 +2,7 @@
 
 import React from 'react';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || '/api';
 
 function handleSocialLogin(provider: 'google' | 'apple') {
     // Full-page redirect to backend — backend handles OAuth and redirects back with token

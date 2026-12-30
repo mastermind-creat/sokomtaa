@@ -85,18 +85,20 @@ export async function POST(req: Request) {
     const apiUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || '';
     const internalSecret = process.env.INTERNAL_API_SECRET || '';
 
-    // Guard: catch misconfigured production deployments early
-    if (!apiUrl) {
+    // Guard: gracefully handle preview environments where Laravel AI config is absent
+    if (!apiUrl || !internalSecret) {
       return Response.json({
-        error: 'API_URL is not configured. Set it in your Vercel environment variables (e.g. https://your-backend.com/api).'
-      }, { status: 500 });
+        response: 'Soko AI chat requires an external backend and AI provider key (OpenAI or Groq) configured via API_URL and INTERNAL_API_SECRET. You can still browse markets, traders, products, and make preview reservations throughout Soko Mtaa.',
+        actions: [],
+      });
     }
     const isLocalhostInProd = process.env.NODE_ENV === 'production' &&
       (apiUrl.includes('127.0.0.1') || apiUrl.includes('localhost'));
     if (isLocalhostInProd) {
       return Response.json({
-        error: 'API_URL is set to localhost but the app is running in production. Update API_URL in your Vercel environment variables to your live backend URL.'
-      }, { status: 500 });
+        response: 'Soko AI is currently running in offline preview mode without an external AI backend configured.',
+        actions: [],
+      });
     }
 
     let configRes: Response;

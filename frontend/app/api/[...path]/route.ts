@@ -1,0 +1,1302 @@
+import { NextRequest, NextResponse } from 'next/server';
+
+type Role = 'resident' | 'trader' | 'admin' | 'delivery';
+
+interface MockStore {
+  users: any[];
+  regions: any[];
+  counties: any[];
+  centers: any[];
+  markets: any[];
+  categories: any[];
+  stalls: any[];
+  traders: any[];
+  products: any[];
+  reservations: any[];
+  reviews: any[];
+  complaints: any[];
+  notices: any[];
+  notifications: any[];
+  marketFees: any[];
+  allocations: any[];
+  applications: any[];
+  payments: any[];
+  walletTransactions: any[];
+  watchlist: number[];
+  settings: any[];
+  searchAliases: any[];
+  auditLogs: any[];
+  maintenanceMode: boolean;
+  nextId: number;
+}
+
+function nowIso(offsetMs = 0) {
+  return new Date(Date.now() + offsetMs).toISOString();
+}
+
+function createInitialStore(): MockStore {
+  const ts = nowIso();
+
+  const regions = [
+    { id: 1, name: 'Nairobi Region', description: 'Nairobi metropolitan markets', is_active: true, counties_count: 1, centers_count: 2, created_at: ts, updated_at: ts },
+    { id: 2, name: 'Rift Valley Region', description: 'Rift Valley urban markets', is_active: true, counties_count: 1, centers_count: 1, created_at: ts, updated_at: ts },
+  ];
+
+  const counties = [
+    { id: 1, region_id: 1, name: 'Nairobi', description: 'Nairobi City County', is_active: true, centers_count: 2, created_at: ts, updated_at: ts },
+    { id: 2, region_id: 2, name: 'Nakuru', description: 'Nakuru County', is_active: true, centers_count: 1, created_at: ts, updated_at: ts },
+  ];
+
+  const centers = [
+    { id: 1, county_id: 1, region_id: 1, name: 'Nairobi CBD', description: 'Central business district', is_active: true, markets_count: 2, created_at: ts, updated_at: ts },
+    { id: 2, county_id: 1, region_id: 1, name: 'Kibera', description: 'Kibera sub-county', is_active: true, markets_count: 1, created_at: ts, updated_at: ts },
+  ];
+
+  const markets = [
+    {
+      id: 1,
+      name: 'Wakulima Market',
+      location: 'Haile Selassie Avenue, Nairobi',
+      county: 'Nairobi',
+      estate: 'Muthurwa',
+      description: 'Wholesale and retail fresh produce hub serving central Nairobi.',
+      latitude: '-1.2874',
+      longitude: '36.8358',
+      is_active: true,
+      default_monthly_fee: 1500,
+      default_daily_fee: 70,
+      default_weekly_fee: 400,
+      is_fee_enabled: true,
+      banner_url: '/images/hero-market.png',
+      icon_url: null,
+      stalls_count: 12,
+      occupied_stalls_count: 8,
+      active_stalls_count: 10,
+      traders_count: 4,
+      center_id: 1,
+      center: centers[0],
+      region: regions[0],
+    },
+    {
+      id: 2,
+      name: 'Toi Market',
+      location: 'Suna Road, Kibera',
+      county: 'Nairobi',
+      estate: 'Kibera',
+      description: 'Community marketplace known for affordable produce, grains, and apparel.',
+      latitude: '-1.3095',
+      longitude: '36.7845',
+      is_active: true,
+      default_monthly_fee: 1200,
+      default_daily_fee: 50,
+      default_weekly_fee: 300,
+      is_fee_enabled: true,
+      banner_url: '/images/hero-market.png',
+      icon_url: null,
+      stalls_count: 10,
+      occupied_stalls_count: 6,
+      active_stalls_count: 9,
+      traders_count: 3,
+      center_id: 2,
+      center: centers[1],
+      region: regions[0],
+    },
+    {
+      id: 3,
+      name: 'Gikomba Market',
+      location: 'Kamukunji Road, Nairobi',
+      county: 'Nairobi',
+      estate: 'Kamukunji',
+      description: 'Historic Nairobi market offering dry grains, fresh groceries, and household goods.',
+      latitude: '-1.2848',
+      longitude: '36.8492',
+      is_active: true,
+      default_monthly_fee: 1400,
+      default_daily_fee: 60,
+      default_weekly_fee: 350,
+      is_fee_enabled: true,
+      banner_url: '/images/hero-market.png',
+      icon_url: null,
+      stalls_count: 12,
+      occupied_stalls_count: 9,
+      active_stalls_count: 11,
+      traders_count: 3,
+      center_id: 1,
+      center: centers[0],
+      region: regions[0],
+    },
+  ];
+
+  const categories = [
+    { id: 1, name: 'Vegetables', name_sw: 'Mboga', icon: 'Carrot', color: '#16A34A' },
+    { id: 2, name: 'Fruits', name_sw: 'Matunda', icon: 'Apple', color: '#EA580C' },
+    { id: 3, name: 'Grains & Cereals', name_sw: 'Nafaka', icon: 'Wheat', color: '#D97706' },
+    { id: 4, name: 'Dairy & Eggs', name_sw: 'Maziwa na Mayai', icon: 'Milk', color: '#2563EB' },
+    { id: 5, name: 'Herbs & Spices', name_sw: 'Viungo', icon: 'Leaf', color: '#059669' },
+    { id: 6, name: 'Fish & Meat', name_sw: 'Samaki na Nyama', icon: 'Fish', color: '#DC2626' },
+  ];
+
+  const stalls = [
+    { id: 1, market_id: 1, stall_number: 'A1', block: 'A', zone: 'A', size_sqm: 6, map_x: 40, map_y: 60, status: 'occupied', monthly_fee: 1500, daily_fee: 70, weekly_fee: 400 },
+    { id: 2, market_id: 1, stall_number: 'A2', block: 'A', zone: 'A', size_sqm: 6, map_x: 40, map_y: 120, status: 'available', monthly_fee: 1500, daily_fee: 70, weekly_fee: 400 },
+    { id: 3, market_id: 1, stall_number: 'B1', block: 'A', zone: 'B', size_sqm: 8, map_x: 180, map_y: 60, status: 'occupied', monthly_fee: 1500, daily_fee: 70, weekly_fee: 400 },
+    { id: 4, market_id: 1, stall_number: 'B2', block: 'A', zone: 'B', size_sqm: 8, map_x: 180, map_y: 120, status: 'occupied', monthly_fee: 1500, daily_fee: 70, weekly_fee: 400 },
+    { id: 5, market_id: 1, stall_number: 'C1', block: 'A', zone: 'C', size_sqm: 6, map_x: 410, map_y: 60, status: 'maintenance', monthly_fee: 1500, daily_fee: 70, weekly_fee: 400 },
+    { id: 6, market_id: 2, stall_number: 'A1', block: 'A', zone: 'A', size_sqm: 6, map_x: 40, map_y: 60, status: 'occupied', monthly_fee: 1200, daily_fee: 50, weekly_fee: 300 },
+    { id: 7, market_id: 3, stall_number: 'B1', block: 'A', zone: 'B', size_sqm: 8, map_x: 180, map_y: 60, status: 'occupied', monthly_fee: 1400, daily_fee: 60, weekly_fee: 350 },
+    { id: 8, market_id: 3, stall_number: 'C2', block: 'A', zone: 'C', size_sqm: 6, map_x: 410, map_y: 120, status: 'available', monthly_fee: 1400, daily_fee: 60, weekly_fee: 350 },
+  ];
+
+  const users = [
+    {
+      id: 1,
+      name: 'Amina Wanjiku',
+      phone: '0712345678',
+      email: 'resident@sokomtaa.co.ke',
+      email_verified: true,
+      role: 'resident' as Role,
+      preferred_language: 'en',
+      phone_verified: true,
+      default_delivery_address: 'Kilimani, Nairobi',
+      default_delivery_mtaa: 'Kilimani',
+      default_delivery_latitude: -1.2921,
+      default_delivery_longitude: 36.7856,
+    },
+    {
+      id: 2,
+      name: 'James Kamau',
+      phone: '0722334455',
+      email: 'trader@sokomtaa.co.ke',
+      email_verified: true,
+      role: 'trader' as Role,
+      preferred_language: 'en',
+      phone_verified: true,
+    },
+    {
+      id: 3,
+      name: 'Grace Otieno',
+      phone: '0700112233',
+      email: 'admin@sokomtaa.co.ke',
+      email_verified: true,
+      role: 'admin' as Role,
+      preferred_language: 'en',
+      phone_verified: true,
+    },
+    {
+      id: 4,
+      name: 'Brian Kiprop',
+      phone: '0733445566',
+      email: 'delivery@sokomtaa.co.ke',
+      email_verified: true,
+      role: 'delivery' as Role,
+      preferred_language: 'en',
+      phone_verified: true,
+    },
+  ];
+
+  const traders = [
+    {
+      id: 1,
+      user_id: 2,
+      stall_id: 1,
+      market_id: 1,
+      business_name: 'Mali Safi Greens',
+      business_name_sw: 'Mboga za Mali Safi',
+      description: 'Farm-fresh kale, tomatoes, onions, and herbs delivered every morning from Kiambu.',
+      mpesa_number: '0722334455',
+      permit_number: 'NRB-2025-1042',
+      verification_status: 'verified',
+      stall_type: 'managed',
+      latitude: -1.2874,
+      longitude: 36.8358,
+      avatar_url: null,
+      banner_url: '/images/hero-market.png',
+      is_open: true,
+      is_currently_open: true,
+      opening_time: '06:00',
+      closing_time: '18:30',
+      average_rating: 4.8,
+      total_reviews: 42,
+      profile_views: 318,
+      products_count: 4,
+      market: markets[0],
+      stall: stalls[0],
+    },
+    {
+      id: 2,
+      user_id: 2,
+      stall_id: 3,
+      market_id: 1,
+      business_name: 'Mkulima Fresh Fruits',
+      business_name_sw: 'Matunda ya Mkulima',
+      description: 'Sweet mangoes, avocados, bananas, and citrus sourced directly from Makueni farms.',
+      mpesa_number: '0723445566',
+      permit_number: 'NRB-2025-1109',
+      verification_status: 'verified',
+      stall_type: 'managed',
+      latitude: -1.2869,
+      longitude: 36.8364,
+      avatar_url: null,
+      banner_url: '/images/hero-market.png',
+      is_open: true,
+      is_currently_open: true,
+      opening_time: '06:30',
+      closing_time: '19:00',
+      average_rating: 4.7,
+      total_reviews: 29,
+      profile_views: 245,
+      products_count: 3,
+      market: markets[0],
+      stall: stalls[2],
+    },
+    {
+      id: 3,
+      user_id: 2,
+      stall_id: 6,
+      market_id: 2,
+      business_name: 'Kibera Cereals & Grains',
+      business_name_sw: 'Nafaka za Kibera',
+      description: 'Quality dry maize, beans, green grams, rice, and freshly milled flour.',
+      mpesa_number: '0724556677',
+      permit_number: 'NRB-2025-1188',
+      verification_status: 'verified',
+      stall_type: 'managed',
+      latitude: -1.3095,
+      longitude: 36.7845,
+      avatar_url: null,
+      banner_url: '/images/hero-market.png',
+      is_open: true,
+      is_currently_open: true,
+      opening_time: '07:00',
+      closing_time: '18:00',
+      average_rating: 4.6,
+      total_reviews: 19,
+      profile_views: 176,
+      products_count: 3,
+      market: markets[1],
+      stall: stalls[5],
+    },
+    {
+      id: 4,
+      user_id: 2,
+      stall_id: 7,
+      market_id: 3,
+      business_name: 'Rift Dairy & Eggs',
+      business_name_sw: 'Maziwa na Mayai',
+      description: 'Daily farm milk, kienyeji eggs, and mala straight from Naivasha smallholders.',
+      mpesa_number: '0725667788',
+      permit_number: 'NRB-2025-1203',
+      verification_status: 'verified',
+      stall_type: 'managed',
+      latitude: -1.2848,
+      longitude: 36.8492,
+      avatar_url: null,
+      banner_url: '/images/hero-market.png',
+      is_open: true,
+      is_currently_open: true,
+      opening_time: '05:30',
+      closing_time: '17:30',
+      average_rating: 4.9,
+      total_reviews: 34,
+      profile_views: 289,
+      products_count: 2,
+      market: markets[2],
+      stall: stalls[6],
+    },
+  ];
+
+  (users[1] as any).trader = traders[0];
+
+  const makeProduct = (
+    id: number,
+    traderIdx: number,
+    catIdx: number,
+    name: string,
+    name_sw: string,
+    price: number,
+    unit: string,
+    stock_quantity: number,
+    opts: { discount_price?: number | null; is_boosted?: boolean; total_reservations?: number; description?: string } = {}
+  ) => ({
+    id,
+    trader_id: traders[traderIdx].id,
+    category_id: categories[catIdx].id,
+    name,
+    name_sw,
+    description: opts.description ?? `Fresh ${name.toLowerCase()} sourced daily from trusted local farmers.`,
+    price,
+    discount_price: opts.discount_price ?? null,
+    active_price: opts.discount_price ?? price,
+    unit,
+    stock_status: stock_quantity === 0 ? 'out_of_stock' : stock_quantity <= 5 ? 'low' : 'available',
+    stock_quantity,
+    image_url: null,
+    is_active: true,
+    is_boosted: opts.is_boosted ?? false,
+    total_reservations: opts.total_reservations ?? 12,
+    category: categories[catIdx],
+    trader: traders[traderIdx],
+  });
+
+  const products = [
+    makeProduct(1, 0, 0, 'Sukuma Wiki (Kale)', 'Sukuma Wiki', 30, 'bunch', 45, { is_boosted: true, total_reservations: 64 }),
+    makeProduct(2, 0, 0, 'Ripe Tomatoes', 'Nyanya', 120, 'kg', 28, { discount_price: 100, is_boosted: true, total_reservations: 53 }),
+    makeProduct(3, 0, 0, 'Red Onions', 'Vitunguu', 140, 'kg', 32, { total_reservations: 39 }),
+    makeProduct(4, 0, 4, 'Fresh Coriander', 'Dhania', 20, 'bunch', 4, { total_reservations: 27 }),
+    makeProduct(5, 1, 1, 'Hass Avocados', 'Parachichi', 40, 'piece', 35, { is_boosted: true, total_reservations: 48 }),
+    makeProduct(6, 1, 1, 'Apple Mangoes', 'Maembe', 180, 'kg', 20, { discount_price: 150, total_reservations: 31 }),
+    makeProduct(7, 1, 1, 'Sweet Bananas', 'Ndizi', 80, 'bunch', 18, { total_reservations: 29 }),
+    makeProduct(8, 2, 2, 'Grade 1 Maize Flour', 'Unga wa Mahindi', 165, 'kg', 50, { total_reservations: 41 }),
+    makeProduct(9, 2, 2, 'Green Grams', 'Ndengu', 220, 'kg', 24, { total_reservations: 22 }),
+    makeProduct(10, 2, 2, 'Pishori Rice', 'Mchele wa Pishori', 240, 'kg', 19, { total_reservations: 36 }),
+    makeProduct(11, 3, 3, 'Fresh Farm Milk', 'Maziwa Freshi', 75, 'litre', 30, { total_reservations: 44 }),
+    makeProduct(12, 3, 3, 'Kienyeji Eggs (Tray)', 'Mayai ya Kienyeji', 480, 'tray', 12, { discount_price: 450, total_reservations: 33 }),
+  ];
+
+  const reservations = [
+    {
+      id: 1,
+      reservation_code: 'SM-10421',
+      resident_id: 1,
+      trader_id: 1,
+      product_id: 2,
+      quantity: 2,
+      unit_price: 100,
+      service_fee: 10,
+      total_amount: 210,
+      status: 'pending',
+      delivery_option: false,
+      notes: 'Pick up around 4 PM',
+      pickup_deadline: nowIso(3600 * 6 * 1000),
+      created_at: nowIso(-3600 * 2 * 1000),
+      product: products[1],
+      resident: users[0],
+      trader: traders[0],
+    },
+    {
+      id: 2,
+      reservation_code: 'SM-10418',
+      resident_id: 1,
+      trader_id: 2,
+      product_id: 5,
+      quantity: 4,
+      unit_price: 40,
+      service_fee: 10,
+      total_amount: 170,
+      status: 'ready',
+      delivery_option: true,
+      delivery_status: 'assigned',
+      delivery_mtaa: 'Kilimani',
+      delivery_address: 'Ring Road Apartments, Gate B',
+      delivery_fee: 100,
+      rider_fee: 80,
+      created_at: nowIso(-3600 * 8 * 1000),
+      product: products[4],
+      resident: users[0],
+      trader: traders[1],
+    },
+    {
+      id: 3,
+      reservation_code: 'SM-10402',
+      resident_id: 1,
+      trader_id: 4,
+      product_id: 12,
+      quantity: 1,
+      unit_price: 450,
+      service_fee: 15,
+      total_amount: 465,
+      status: 'completed',
+      delivery_option: false,
+      picked_up_at: nowIso(-86400 * 1000),
+      created_at: nowIso(-86400 * 2 * 1000),
+      product: products[11],
+      resident: users[0],
+      trader: traders[3],
+    },
+  ];
+
+  const reviews = [
+    {
+      id: 1,
+      resident_id: 1,
+      trader_id: 1,
+      reservation_id: 3,
+      rating: 5,
+      comment: 'Very fresh vegetables and friendly service at Stall A1!',
+      is_visible: true,
+      created_at: nowIso(-86400 * 1000),
+      resident: users[0],
+    },
+    {
+      id: 2,
+      resident_id: 1,
+      trader_id: 2,
+      reservation_id: null,
+      rating: 5,
+      comment: 'The Hass avocados were perfectly ripe.',
+      is_visible: true,
+      created_at: nowIso(-86400 * 3 * 1000),
+      resident: users[0],
+    },
+  ];
+
+  const notices = [
+    {
+      id: 1,
+      market_id: 1,
+      title: 'Saturday Cleaning & Inspection Drive',
+      title_sw: 'Usafi wa Jumamosi na Ukaguzi',
+      content: 'All stalls in Blocks A and B are reminded to clear walkways before 9:00 AM for the county sanitation exercise.',
+      content_sw: 'Wafanyabiashara wote wanakumbushwa kusafisha njia kabla ya saa tatu asubuhi.',
+      type: 'maintenance',
+      audience: 'all',
+      is_pinned: true,
+      expires_at: nowIso(86400 * 7 * 1000),
+      created_at: nowIso(-86400 * 1000),
+    },
+    {
+      id: 2,
+      market_id: 2,
+      title: 'Fresh Harvest Weekend Market',
+      title_sw: 'Soko la Mavuno Mapya',
+      content: 'Special discounts on leafy greens, tomatoes, and cereals every Friday and Saturday.',
+      content_sw: 'Punguzo maalum kwa mboga, nyanya na nafaka kila Ijumaa na Jumamosi.',
+      type: 'promotion',
+      audience: 'residents',
+      is_pinned: false,
+      expires_at: nowIso(86400 * 14 * 1000),
+      created_at: nowIso(-86400 * 2 * 1000),
+    },
+  ];
+
+  const complaints = [
+    {
+      id: 1,
+      user_id: 1,
+      trader_id: 1,
+      reservation_id: 1,
+      market_id: 1,
+      category: 'cleanliness',
+      subject: 'Drainage near Zone C entrance',
+      description: 'Water pools near the eastern gate after morning rains.',
+      status: 'open',
+      priority: 2,
+      created_at: nowIso(-86400 * 1000),
+      user: users[0],
+      trader: traders[0],
+    },
+  ];
+
+  const notifications = [
+    {
+      id: 1,
+      user_id: 1,
+      title: 'Order Ready for Pickup',
+      body: 'Reservation SM-10418 from Mkulima Fresh Fruits is ready.',
+      type: 'reservation',
+      is_read: false,
+      created_at: nowIso(-3600 * 1000),
+    },
+    {
+      id: 2,
+      user_id: 1,
+      title: 'Welcome to Soko Mtaa',
+      body: 'Discover fresh produce from verified neighbourhood traders.',
+      type: 'general',
+      is_read: true,
+      created_at: nowIso(-86400 * 1000),
+    },
+  ];
+
+  const marketFees = [
+    {
+      id: 1,
+      trader_id: 1,
+      market_id: 1,
+      amount: 1500,
+      period: new Date().toISOString().slice(0, 7),
+      status: 'paid',
+      due_date: nowIso(86400 * 10 * 1000),
+      paid_at: nowIso(-86400 * 3 * 1000),
+      created_at: nowIso(-86400 * 15 * 1000),
+      trader: traders[0],
+      market: markets[0],
+    },
+    {
+      id: 2,
+      trader_id: 2,
+      market_id: 1,
+      amount: 1500,
+      period: new Date().toISOString().slice(0, 7),
+      status: 'unpaid',
+      due_date: nowIso(86400 * 5 * 1000),
+      created_at: nowIso(-86400 * 10 * 1000),
+      trader: traders[1],
+      market: markets[0],
+    },
+  ];
+
+  const allocations = [
+    {
+      id: 1,
+      stall_id: 1,
+      trader_id: 1,
+      allocated_by: 3,
+      start_date: '2025-01-01',
+      status: 'active',
+      created_at: nowIso(-86400 * 60 * 1000),
+      stall: stalls[0],
+      trader: traders[0],
+    },
+  ];
+
+  const applications = [
+    {
+      id: 1,
+      trader_id: 3,
+      market_id: 1,
+      preferred_stall_id: 2,
+      preferred_zone: 'A',
+      motivation: 'Expanding grain stall into Wakulima Market.',
+      status: 'pending',
+      created_at: nowIso(-86400 * 2 * 1000),
+      trader: traders[2],
+      market: markets[0],
+    },
+  ];
+
+  const payments = [
+    {
+      id: 1,
+      reservation_id: 3,
+      user_id: 1,
+      mpesa_transaction_id: 'QJK8412PLM',
+      amount: 465,
+      phone_number: '254712345678',
+      type: 'reservation',
+      status: 'completed',
+      paid_at: nowIso(-86400 * 2 * 1000),
+      created_at: nowIso(-86400 * 2 * 1000),
+    },
+  ];
+
+  const walletTransactions = [
+    {
+      id: 1,
+      type: 'credit',
+      amount: 1200,
+      description: 'Wallet Top-up via M-Pesa',
+      reference: 'QJK8412TOP',
+      status: 'completed',
+      created_at: nowIso(-86400 * 4 * 1000),
+    },
+    {
+      id: 2,
+      type: 'debit',
+      amount: 465,
+      description: 'Payment for SM-10402',
+      reference: 'SM-10402',
+      status: 'completed',
+      created_at: nowIso(-86400 * 2 * 1000),
+    },
+  ];
+
+  const settings = [
+    { id: 1, key: 'platform_name', value: 'Soko Mtaa', group: 'general', type: 'string', label: 'Platform Name', description: 'Displayed marketplace title' },
+    { id: 2, key: 'service_fee_percent', value: '2', group: 'payments', type: 'decimal', label: 'Service Fee (%)', description: 'Fee added to resident reservations' },
+    { id: 3, key: 'mpesa_enabled', value: 'true', group: 'payments', type: 'boolean', label: 'M-Pesa Enabled', description: 'Allow STK push payments' },
+    { id: 4, key: 'ai_provider', value: 'groq', group: 'ai', type: 'string', label: 'AI Provider', description: 'Active LLM provider for Soko AI' },
+  ];
+
+  const searchAliases = [
+    { id: 1, term: 'kale', alias: 'sukuma wiki', created_at: ts },
+    { id: 2, term: 'coriander', alias: 'dhania', created_at: ts },
+    { id: 3, term: 'mung beans', alias: 'ndengu', created_at: ts },
+  ];
+
+  const auditLogs = [
+    { id: 1, action: 'stall.allocated', user_name: 'Grace Otieno', description: 'Allocated stall A1 to Mali Safi Greens', created_at: nowIso(-86400 * 5 * 1000) },
+    { id: 2, action: 'notice.created', user_name: 'Grace Otieno', description: 'Published Saturday Cleaning Drive notice', created_at: nowIso(-86400 * 1000) },
+  ];
+
+  return {
+    users,
+    regions,
+    counties,
+    centers,
+    markets,
+    categories,
+    stalls,
+    traders,
+    products,
+    reservations,
+    reviews,
+    complaints,
+    notices,
+    notifications,
+    marketFees,
+    allocations,
+    applications,
+    payments,
+    walletTransactions,
+    watchlist: [1, 5],
+    settings,
+    searchAliases,
+    auditLogs,
+    maintenanceMode: false,
+    nextId: 100,
+  };
+}
+
+const g = globalThis as unknown as { __sokoMockStore?: MockStore };
+function getStore(): MockStore {
+  if (!g.__sokoMockStore) {
+    g.__sokoMockStore = createInitialStore();
+  }
+  return g.__sokoMockStore;
+}
+
+function ok(data: any, message = 'OK', status = 200) {
+  return NextResponse.json({ success: true, message, data }, { status });
+}
+
+function fail(message: string, status = 400) {
+  return NextResponse.json({ success: false, message, data: null }, { status });
+}
+
+function getAuthUser(req: NextRequest, store: MockStore) {
+  const auth = req.headers.get('authorization') || '';
+  const token = auth.replace(/^Bearer\s+/i, '').trim();
+  if (!token) return null;
+  const match = token.match(/^mock-token-(\d+)-/);
+  if (match) {
+    const id = Number(match[1]);
+    return store.users.find((u) => u.id === id) ?? store.users[0];
+  }
+  return store.users[0];
+}
+
+function detectRoleFromIdentifier(identifier: string): Role {
+  const lower = identifier.toLowerCase();
+  if (lower.includes('admin')) return 'admin';
+  if (lower.includes('trader')) return 'trader';
+  if (lower.includes('delivery') || lower.includes('rider')) return 'delivery';
+  return 'resident';
+}
+
+function paginate<T>(items: T[], req: NextRequest) {
+  const page = Math.max(1, Number(req.nextUrl.searchParams.get('page') || 1));
+  const perPage = Math.max(1, Number(req.nextUrl.searchParams.get('per_page') || 20));
+  const start = (page - 1) * perPage;
+  const slice = items.slice(start, start + perPage);
+  return {
+    data: slice,
+    current_page: page,
+    per_page: perPage,
+    total: items.length,
+    last_page: Math.max(1, Math.ceil(items.length / perPage)),
+  };
+}
+
+async function parseBody(req: NextRequest): Promise<any> {
+  try {
+    const ct = req.headers.get('content-type') || '';
+    if (ct.includes('application/json')) return await req.json();
+    if (ct.includes('multipart/form-data') || ct.includes('application/x-www-form-urlencoded')) {
+      const form = await req.formData();
+      const obj: Record<string, any> = {};
+      form.forEach((v, k) => { obj[k] = typeof v === 'string' ? v : v.name; });
+      return obj;
+    }
+    const text = await req.text();
+    return text ? JSON.parse(text) : {};
+  } catch {
+    return {};
+  }
+}
+
+function buildTrends(days = 7) {
+  const trends = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400 * 1000);
+    trends.push({
+      date: d.toISOString().slice(0, 10),
+      total: 1200 + ((i * 530) % 2400),
+      revenue: 1200 + ((i * 530) % 2400),
+      reservations: 6 + ((i * 3) % 10),
+    });
+  }
+  return trends;
+}
+
+async function handle(req: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  const { path: segments } = await context.params;
+  const path = '/' + (segments || []).join('/');
+  const method = req.method.toUpperCase();
+  const store = getStore();
+  const sp = req.nextUrl.searchParams;
+
+  if (method === 'OPTIONS') {
+    return new NextResponse(null, { status: 204 });
+  }
+
+  if (path === '/health') {
+    return NextResponse.json({ status: 'ok', timestamp: nowIso() });
+  }
+  if (path === '/ping-session') {
+    return NextResponse.json({ success: true });
+  }
+  if (path === '/push-subscriptions/vapid-key') {
+    return ok({ publicKey: '', vapid_public_key: '' });
+  }
+
+  if (path === '/stats' && method === 'GET') {
+    return ok({
+      total_markets: store.markets.length,
+      total_traders: store.traders.length,
+      total_products: store.products.length,
+      total_reservations: store.reservations.length + 124,
+      total_users: store.users.length + 310,
+    });
+  }
+  if (path === '/settings/public' && method === 'GET') {
+    return ok({
+      fees: [
+        { id: 1, key: 'resident_service_fee', value: '10.00', group: 'fees', type: 'decimal', label: 'Resident Service Fee', description: 'The fee charged to residents per reservation.' },
+        { id: 2, key: 'service_fee_threshold', value: '200.00', group: 'fees', type: 'decimal', label: 'Service Fee Threshold', description: 'The minimum order amount required to apply the service fee.' },
+      ],
+      delivery: [
+        { id: 3, key: 'delivery_fee_type', value: 'base_plus_per_km', group: 'delivery', type: 'string', label: 'Delivery Fee Type', description: 'base_plus_per_km or per_km_only' },
+        { id: 4, key: 'delivery_base_fee', value: '50.00', group: 'delivery', type: 'decimal', label: 'Delivery Base Fee (KES)', description: 'Flat base fee charged per delivery.' },
+        { id: 5, key: 'delivery_fee_per_km', value: '20.00', group: 'delivery', type: 'decimal', label: 'Delivery Fee Per KM (KES)', description: 'Amount charged per kilometre.' },
+        { id: 6, key: 'delivery_max_distance_km', value: '50.00', group: 'delivery', type: 'decimal', label: 'Max Delivery Distance (KM)', description: 'Maximum distance used in delivery fee calculation.' },
+      ],
+    });
+  }
+
+  if (path === '/auth/login' && method === 'POST') {
+    const body = await parseBody(req);
+    const identifier = String(body.identifier || body.email || body.phone || '').trim();
+    if (!identifier) return fail('Please enter your phone number or email.', 422);
+    const found = store.users.find(
+      (u) => u.email?.toLowerCase() === identifier.toLowerCase() || u.phone === identifier
+    );
+    const role = found ? found.role : detectRoleFromIdentifier(identifier);
+    const user = found ?? store.users.find((u) => u.role === role) ?? store.users[0];
+    const token = `mock-token-${user.id}-${user.role}`;
+    return ok({ user, token }, 'Login successful');
+  }
+
+  if (path === '/auth/register' && method === 'POST') {
+    const body = await parseBody(req);
+    const id = store.nextId++;
+    const role: Role = ['resident', 'trader', 'admin', 'delivery'].includes(body.role) ? body.role : 'resident';
+    const user = {
+      id,
+      name: body.name || 'New Soko User',
+      phone: body.phone || `07${String(id).padStart(8, '0').slice(0, 8)}`,
+      email: body.email || null,
+      email_verified: true,
+      phone_verified: true,
+      role,
+      preferred_language: body.preferred_language || 'en',
+    };
+    store.users.push(user);
+    const token = `mock-token-${user.id}-${user.role}`;
+    return ok({ user, token }, 'Account created successfully', 201);
+  }
+
+  if (path === '/auth/me' && method === 'GET') {
+    const user = getAuthUser(req, store);
+    if (!user) return fail('Unauthenticated', 401);
+    return ok(user);
+  }
+
+  if (path === '/auth/logout' && method === 'POST') return ok(null, 'Logged out');
+  if (path === '/auth/forgot-password' && method === 'POST') return ok(null, 'Password reset instructions sent (preview mode).');
+  if (path === '/auth/reset-password' && method === 'POST') return ok(null, 'Password updated successfully.');
+  if (path === '/auth/verify-phone' && method === 'POST') return ok({ verified: true }, 'Phone verified successfully.');
+  if (path === '/auth/resend-otp' && method === 'POST') return ok(null, 'OTP sent (use any 6-digit code in preview mode).');
+  if (path === '/auth/email/resend' && method === 'POST') return ok(null, 'Verification email resent.');
+  if (/^\/auth\/email\/verify\/[^/]+\/[^/]+$/.test(path)) return ok(null, 'Email verified successfully.');
+  if (/^\/auth\/(google|apple)\/(redirect|callback)$/.test(path)) {
+    return NextResponse.redirect(new URL('/login', req.url));
+  }
+  if (path === '/auth/complete-profile' && method === 'POST') {
+    const user = getAuthUser(req, store) ?? store.users[0];
+    const body = await parseBody(req);
+    Object.assign(user, body);
+    return ok(user, 'Profile updated');
+  }
+
+  if (path === '/categories' && method === 'GET') return ok(store.categories);
+  if (path === '/regions' && method === 'GET') return ok(store.regions);
+  if (path === '/centers' && method === 'GET') return ok(store.centers);
+
+  if ((path === '/markets' || path === '/markets/nearby') && method === 'GET') return ok(store.markets);
+  const marketMatch = path.match(/^\/markets\/(\d+)(\/(compare|stalls|traders|products))?$/);
+  if (marketMatch && method === 'GET') {
+    const marketId = Number(marketMatch[1]);
+    const sub = marketMatch[3];
+    const market = store.markets.find((m) => m.id === marketId) ?? store.markets[0];
+    if (sub === 'stalls') return ok(store.stalls.filter((s) => s.market_id === market.id));
+    if (sub === 'traders') return ok(store.traders.filter((t) => t.market_id === market.id));
+    if (sub === 'products') {
+      const tIds = new Set(store.traders.filter((t) => t.market_id === market.id).map((t) => t.id));
+      return ok(store.products.filter((p) => tIds.has(p.trader_id)));
+    }
+    if (sub === 'compare') return ok({ market, markets: store.markets });
+    return ok({
+      ...market,
+      stalls: store.stalls.filter((s) => s.market_id === market.id),
+      traders: store.traders.filter((t) => t.market_id === market.id),
+    });
+  }
+
+  if (path === '/recommendations' && method === 'GET') {
+    return ok({
+      popular_products: store.products,
+      boosted_products: store.products.filter((p) => p.is_boosted),
+      top_traders: [...store.traders].sort((a, b) => b.average_rating - a.average_rating),
+    });
+  }
+
+  if (path === '/search' && method === 'GET') {
+    const q = (sp.get('q') || '').trim().toLowerCase();
+    const cat = sp.get('category');
+    let prods = store.products;
+    let traders = store.traders;
+    if (cat) {
+      const catId = Number(cat);
+      if (!Number.isNaN(catId) && catId > 0) {
+        prods = prods.filter((p) => p.category_id === catId);
+      } else {
+        prods = prods.filter((p) => p.category?.name.toLowerCase().includes(cat.toLowerCase()));
+      }
+    }
+    if (q) {
+      prods = prods.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          (p.name_sw || '').toLowerCase().includes(q) ||
+          (p.description || '').toLowerCase().includes(q)
+      );
+      traders = traders.filter(
+        (t) =>
+          t.business_name.toLowerCase().includes(q) ||
+          (t.description || '').toLowerCase().includes(q)
+      );
+    }
+    const results = [
+      ...prods.map((p) => ({ ...p, search_type: 'product' })),
+      ...traders.map((t) => ({ ...t, search_type: 'trader' })),
+    ];
+    return ok({ results, products: prods, traders, total: results.length });
+  }
+
+  if ((path === '/map/discover' || path === '/map/nearby') && method === 'GET') {
+    return ok({ markets: store.markets, traders: store.traders, stalls: store.stalls });
+  }
+
+  if (path === '/traders/featured' && method === 'GET') return ok(store.traders);
+  if ((path === '/traders/nearby' || path === '/traders/search') && method === 'GET') {
+    const q = (sp.get('q') || '').toLowerCase();
+    return ok(q ? store.traders.filter((t) => t.business_name.toLowerCase().includes(q)) : store.traders);
+  }
+  const traderPublicMatch = path.match(/^\/traders\/(\d+)(\/(products|reviews))?$/);
+  if (traderPublicMatch && method === 'GET') {
+    const tId = Number(traderPublicMatch[1]);
+    const sub = traderPublicMatch[3];
+    const trader = store.traders.find((t) => t.id === tId) ?? store.traders[0];
+    if (sub === 'products') return ok(store.products.filter((p) => p.trader_id === trader.id));
+    if (sub === 'reviews') return ok(store.reviews.filter((r) => r.trader_id === trader.id));
+    return ok({
+      ...trader,
+      products: store.products.filter((p) => p.trader_id === trader.id),
+      reviews: store.reviews.filter((r) => r.trader_id === trader.id),
+    });
+  }
+
+  const publicProductMatch = path.match(/^\/products\/(\d+)\/public$/);
+  if (publicProductMatch && method === 'GET') {
+    const product = store.products.find((p) => p.id === Number(publicProductMatch[1]));
+    return product ? ok(product) : fail('Product not found', 404);
+  }
+
+  if (path === '/profile') {
+    const user = getAuthUser(req, store) ?? store.users[0];
+    if (method === 'GET') return ok(user);
+    const body = await parseBody(req);
+    Object.assign(user, body);
+    return ok(user, 'Profile updated');
+  }
+
+  if (path === '/reservations') {
+    if (method === 'GET') {
+      const statusFilter = sp.get('status');
+      return ok(statusFilter ? store.reservations.filter((r) => r.status === statusFilter) : store.reservations);
+    }
+    if (method === 'POST') {
+      const body = await parseBody(req);
+      const user = getAuthUser(req, store) ?? store.users[0];
+      const product = store.products.find((p) => p.id === Number(body.product_id)) ?? store.products[0];
+      const qty = Math.max(1, Number(body.quantity || 1));
+      const unitPrice = Number(product.active_price ?? product.price);
+      const serviceFee = Math.round(unitPrice * qty * 0.02) || 10;
+      const deliveryFee = body.delivery_option ? 100 : 0;
+      const id = store.nextId++;
+      const reservation = {
+        id,
+        reservation_code: `SM-${10400 + id}`,
+        resident_id: user.id,
+        trader_id: product.trader_id,
+        product_id: product.id,
+        quantity: qty,
+        unit_price: unitPrice,
+        service_fee: serviceFee,
+        delivery_fee: deliveryFee,
+        total_amount: unitPrice * qty + serviceFee + deliveryFee,
+        status: 'pending',
+        delivery_option: Boolean(body.delivery_option),
+        delivery_mtaa: body.delivery_mtaa ?? user.default_delivery_mtaa ?? null,
+        delivery_address: body.delivery_address ?? user.default_delivery_address ?? null,
+        notes: body.notes ?? '',
+        pickup_deadline: nowIso(3600 * 12 * 1000),
+        created_at: nowIso(),
+        product,
+        resident: user,
+        trader: product.trader,
+      };
+      store.reservations.unshift(reservation);
+      return ok(reservation, 'Reservation created', 201);
+    }
+  }
+
+  const resReceiptMatch = path.match(/^\/reservations\/(\d+)\/receipt$/);
+  if (resReceiptMatch && method === 'GET') {
+    const r = store.reservations.find((x) => x.id === Number(resReceiptMatch[1])) ?? store.reservations[0];
+    const receiptText = `Soko Mtaa E-Receipt\nCode: ${r.reservation_code}\nItem: ${r.product?.name ?? 'Produce'} x${r.quantity}\nTotal: KES ${r.total_amount}\nStatus: ${r.status}\n`;
+    return new NextResponse(receiptText, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': `attachment; filename="Receipt_${r.reservation_code}.txt"`,
+      },
+    });
+  }
+
+  const resMatch = path.match(/^\/reservations\/(\d+)(\/(cancel|complete|pay|status))?$/);
+  if (resMatch) {
+    const rId = Number(resMatch[1]);
+    const sub = resMatch[3];
+    const res = store.reservations.find((x) => x.id === rId);
+    if (!res) return fail('Reservation not found', 404);
+    if (method === 'GET') return ok(res);
+    if (sub === 'cancel') { res.status = 'cancelled'; return ok(res, 'Reservation cancelled'); }
+    if (sub === 'complete') { res.status = 'completed'; return ok(res, 'Reservation completed'); }
+    if (sub === 'pay') { res.status = 'paid'; return ok(res, 'Reservation paid'); }
+    const body = await parseBody(req);
+    if (body.status) res.status = body.status;
+    return ok(res, 'Reservation updated');
+  }
+
+  if (path === '/resident/dashboard/stats' && method === 'GET') {
+    return ok({
+      active_reservations: store.reservations.filter((r) => ['pending', 'paid', 'ready'].includes(r.status)).length,
+      total_reservations: store.reservations.length,
+      unread_notifications: store.notifications.filter((n) => !n.is_read).length,
+      points: 185,
+    });
+  }
+  if (path === '/resident/menu-counts' && method === 'GET') {
+    return ok({
+      reservations: store.reservations.filter((r) => r.status === 'pending').length,
+      notifications: store.notifications.filter((n) => !n.is_read).length,
+      watchlist: store.watchlist.length,
+    });
+  }
+  if (path === '/resident/reviews' && method === 'GET') return ok(store.reviews);
+  if (path === '/resident/payments' && method === 'GET') return ok(store.payments);
+  if (path === '/resident/complaints') {
+    if (method === 'GET') return ok(store.complaints);
+    const body = await parseBody(req);
+    const item = { id: store.nextId++, user_id: 1, market_id: 1, status: 'open', priority: 1, created_at: nowIso(), ...body };
+    store.complaints.unshift(item);
+    return ok(item, 'Complaint submitted', 201);
+  }
+  if (path.startsWith('/resident/wallet')) {
+    if (path.includes('transactions')) return ok(store.walletTransactions);
+    if (method === 'POST') return ok({ balance: 1735, status: 'completed' }, 'Wallet updated');
+    return ok({ balance: 1735, currency: 'KES', transactions: store.walletTransactions });
+  }
+
+  if (path === '/watchlist') {
+    if (method === 'GET') return ok(store.products.filter((p) => store.watchlist.includes(p.id)));
+    const body = await parseBody(req);
+    const pid = Number(body.product_id);
+    if (pid && !store.watchlist.includes(pid)) store.watchlist.push(pid);
+    return ok({ product_id: pid }, 'Added to watchlist');
+  }
+  const watchMatch = path.match(/^\/watchlist\/(\d+)$/);
+  if (watchMatch && method === 'DELETE') {
+    store.watchlist = store.watchlist.filter((id) => id !== Number(watchMatch[1]));
+    return ok(null, 'Removed from watchlist');
+  }
+
+  if (path.startsWith('/payments/mpesa/')) {
+    if (path.endsWith('/stkpush') && method === 'POST') {
+      const body = await parseBody(req);
+      if (Array.isArray(body.target_ids)) {
+        for (const id of body.target_ids) {
+          const r = store.reservations.find((x) => x.id === Number(id));
+          if (r) r.status = 'paid';
+        }
+      }
+      return ok({
+        checkout_request_id: `ws_CO_${Date.now()}`,
+        merchant_request_id: `MR-${Date.now()}`,
+        response_description: 'Mock M-Pesa STK prompt accepted',
+      }, 'M-Pesa prompt sent (preview mode)');
+    }
+    return ok({ status: 'completed', result_code: 0 });
+  }
+
+  if (path === '/notifications') return ok(store.notifications);
+  if (path === '/notifications/read-all' && method === 'POST') {
+    store.notifications.forEach((n) => { n.is_read = true; });
+    return ok(null, 'All notifications marked as read');
+  }
+  const notifReadMatch = path.match(/^\/notifications\/(\d+)\/read$/);
+  if (notifReadMatch) {
+    const n = store.notifications.find((x) => x.id === Number(notifReadMatch[1]));
+    if (n) n.is_read = true;
+    return ok(n, 'Marked as read');
+  }
+
+  if (path === '/notices') {
+    if (method === 'GET') return ok(store.notices);
+    const body = await parseBody(req);
+    const item = { id: store.nextId++, market_id: 1, type: 'general', audience: 'all', is_pinned: false, created_at: nowIso(), ...body };
+    store.notices.unshift(item);
+    return ok(item, 'Notice created', 201);
+  }
+  if (path === '/complaints') {
+    if (method === 'GET') return ok(store.complaints);
+    const body = await parseBody(req);
+    const item = { id: store.nextId++, user_id: 1, market_id: 1, status: 'open', priority: 1, created_at: nowIso(), ...body };
+    store.complaints.unshift(item);
+    return ok(item, 'Complaint submitted', 201);
+  }
+  if (path === '/reports' && method === 'GET') return ok([]);
+
+  if (path === '/trader/me' && method === 'GET') return ok(store.traders[0]);
+  if (path === '/trader/setup' || path === '/trader/update') {
+    const body = await parseBody(req);
+    Object.assign(store.traders[0], body);
+    return ok(store.traders[0], 'Trader profile updated');
+  }
+  if ((path === '/trader/stats' || path === '/trader/analytics/stats') && method === 'GET') {
+    return ok({
+      total_revenue: 18450,
+      pending_reservations: store.reservations.filter((r) => r.status === 'pending').length,
+      completed_reservations: store.reservations.filter((r) => r.status === 'completed').length + 14,
+      low_stock_items: store.products.filter((p) => p.stock_status === 'low').length,
+      out_of_stock_items: store.products.filter((p) => p.stock_status === 'out_of_stock').length,
+      profile_views: store.traders[0].profile_views,
+      growth: '+12.4%',
+    });
+  }
+  if (path.startsWith('/trader/analytics')) {
+    if (path.includes('trends')) {
+      const trends = buildTrends(7);
+      return ok({
+        trends,
+        summary: {
+          peak_revenue: Math.max(...trends.map((t) => t.total)),
+          average_daily: Math.round(trends.reduce((s, t) => s + t.total, 0) / trends.length),
+          total_period: trends.reduce((s, t) => s + t.total, 0),
+          forecasted_growth: 11.8,
+        },
+      });
+    }
+    if (path.includes('products')) return ok(store.products.slice(0, 5));
+    return ok({ trends: buildTrends(7), top_products: store.products.slice(0, 5) });
+  }
+  if (path === '/trader/reservations/recent' || path === '/trader/reservations') return ok(store.reservations);
+  if (path === '/trader/reviews' || path.startsWith('/trader/reviews/')) return ok(store.reviews);
+  if (path === '/trader/complaints') return ok(store.complaints);
+  if (path.startsWith('/trader/wallet')) {
+    if (path.includes('transactions')) return ok(store.walletTransactions);
+    return ok({ balance: 14200, currency: 'KES', transactions: store.walletTransactions });
+  }
+  if (path === '/fees' || path.startsWith('/fees/')) return ok(store.marketFees);
+  if (path === '/trader/stalls/available' && method === 'GET') return ok(store.stalls.filter((s) => s.status === 'available'));
+  if (path === '/trader/stall-application') {
+    if (method === 'GET') return ok(store.applications);
+    const body = await parseBody(req);
+    const item = { id: store.nextId++, trader_id: 1, market_id: 1, status: 'pending', created_at: nowIso(), ...body };
+    store.applications.unshift(item);
+    return ok(item, 'Application submitted', 201);
+  }
+  if (path === '/trader/settings' || path === '/trader/mpesa-integration') {
+    if (method === 'GET') return ok({ is_open: true, opening_time: '06:00', closing_time: '18:30', mpesa_number: '0722334455' });
+    return ok(await parseBody(req), 'Settings saved');
+  }
+
+  if (path === '/products') {
+    if (method === 'GET') return ok(store.products);
+    const body = await parseBody(req);
+    const cat = store.categories.find((c) => c.id === Number(body.category_id)) ?? store.categories[0];
+    const stockQty = Number(body.stock_quantity ?? 10);
+    const item = {
+      id: store.nextId++,
+      trader_id: 1,
+      category_id: cat.id,
+      name: body.name || 'New Product',
+      name_sw: body.name_sw || null,
+      description: body.description || '',
+      price: Number(body.price || 100),
+      active_price: Number(body.price || 100),
+      unit: body.unit || 'piece',
+      stock_quantity: stockQty,
+      stock_status: stockQty === 0 ? 'out_of_stock' : stockQty <= 5 ? 'low' : 'available',
+      image_url: null,
+      is_active: true,
+      is_boosted: false,
+      total_reservations: 0,
+      category: cat,
+      trader: store.traders[0],
+    };
+    store.products.unshift(item);
+    return ok(item, 'Product created', 201);
+  }
+  const prodMatch = path.match(/^\/products\/(\d+)$/);
+  if (prodMatch) {
+    const idx = store.products.findIndex((p) => p.id === Number(prodMatch[1]));
+    if (idx === -1) return fail('Product not found', 404);
+    if (method === 'GET') return ok(store.products[idx]);
+    if (method === 'PUT' || method === 'PATCH') {
+      const body = await parseBody(req);
+      const updated = { ...store.products[idx], ...body };
+      if (body.price !== undefined) updated.active_price = Number(body.price);
+      if (body.stock_quantity !== undefined) {
+        const q = Number(body.stock_quantity);
+        updated.stock_status = q === 0 ? 'out_of_stock' : q <= 5 ? 'low' : 'available';
+      }
+      store.products[idx] = updated;
+      return ok(updated, 'Product updated');
+    }
+    if (method === 'DELETE') {
+      store.products.splice(idx, 1);
+      return ok(null, 'Product deleted');
+    }
+  }
+
+  if (path === '/delivery/stats' && method === 'GET') {
+    return ok({ total_deliveries: 24, pending_deliveries: 2, completed_today: 3, total_earnings: 2640, rating: 4.9 });
+  }
+  if (path === '/delivery/profile') return ok({ id: 1, user_id: 4, is_available: true, vehicle_type: 'boda', rating: 4.9, total_deliveries: 24 });
+  if (path === '/delivery/orders' || path === '/delivery/pending-shipments') return ok(store.reservations.filter((r) => r.delivery_option));
+  if (path.startsWith('/delivery/wallet')) return ok({ balance: 2640, currency: 'KES', transactions: store.walletTransactions });
+  if (path.startsWith('/delivery/')) return ok({ success: true }, 'Delivery updated');
+
+  if (path === '/admin/stats' && method === 'GET') {
+    return ok({
+      total_markets: store.markets.length,
+      total_stalls: store.stalls.length,
+      occupied_stalls: store.stalls.filter((s) => s.status === 'occupied').length,
+      total_traders: store.traders.length,
+      verified_traders: store.traders.filter((t) => t.verification_status === 'verified').length,
+      pending_traders: store.traders.filter((t) => t.verification_status === 'pending').length,
+      total_users: store.users.length,
+      total_reservations: store.reservations.length,
+      open_complaints: store.complaints.filter((c) => c.status === 'open').length,
+      total_revenue: 148500,
+      monthly_fees_collected: 42000,
+      occupancy_rate: 71,
+    });
+  }
+  if (path === '/admin/menu-counts' && method === 'GET') {
+    return ok({
+      applications: store.applications.filter((a) => a.status === 'pending').length,
+      complaints: store.complaints.filter((c) => c.status === 'open').length,
+      traders: store.traders.filter((t) => t.verification_status === 'pending').length,
+    });
+  }
+  if (path === '/admin/trends' && method === 'GET') return ok(buildTrends(7));
+  if (path === '/admin/activity' && method === 'GET') return ok(store.auditLogs);
+  if (path === '/admin/traffic-stats' && method === 'GET') {
+    return ok({
+      active_now: 14,
+      today_visits: 328,
+      weekly_visits: 2140,
+      top_pages: [
+        { path: '/', visits: 142 },
+        { path: '/resident', visits: 98 },
+        { path: '/resident/search', visits: 64 },
+      ],
+    });
+  }
+  if (path === '/admin/map-data' && method === 'GET') return ok({ markets: store.markets, stalls: store.stalls, traders: store.traders });
+  if (path === '/admin/stalls') {
+    if (method === 'GET') return ok(store.stalls);
+    const body = await parseBody(req);
+    const item = { id: store.nextId++, status: 'available', block: 'A', zone: 'A', monthly_fee: 1500, daily_fee: 70, weekly_fee: 400, ...body };
+    store.stalls.push(item);
+    return ok(item, 'Stall created', 201);
+  }
+  if (path === '/admin/markets') {
+    if (method === 'GET') return ok(store.markets);
+    const body = await parseBody(req);
+    const item = { id: store.nextId++, is_active: true, stalls_count: 0, traders_count: 0, ...body };
+    store.markets.push(item);
+    return ok(item, 'Market created', 201);
+  }
+  if (path === '/admin/traders' || path.startsWith('/admin/traders')) return ok(store.traders);
+  if (path === '/admin/users' || path.startsWith('/admin/users')) return ok(paginate(store.users, req));
+  if (path === '/admin/allocations') return ok(store.allocations);
+  if (path === '/admin/applications' || path.startsWith('/admin/applications')) return ok(store.applications);
+  if (path === '/admin/fees/delinquents') return ok(store.marketFees.filter((f) => f.status === 'unpaid').map((f) => f.trader));
+  if (path === '/admin/fees' || path.startsWith('/admin/fees')) return ok(store.marketFees);
+  if (path === '/admin/payments' || path.startsWith('/admin/payments')) return ok(store.payments);
+  if (path === '/admin/reviews' || path.startsWith('/admin/reviews')) return ok(store.reviews);
+  if (path === '/admin/reservations' || path.startsWith('/admin/reservations')) return ok(store.reservations);
+  if (path === '/admin/regions') return ok(store.regions);
+  if (path === '/admin/counties') return ok(store.counties);
+  if (path === '/admin/centers') return ok(store.centers);
+  if (path === '/admin/audit-logs') return ok(store.auditLogs);
+  if (path === '/admin/search-aliases') return ok(store.searchAliases);
+  if (path === '/admin/settings' || path.startsWith('/admin/settings')) return ok(store.settings);
+  if (path === '/admin/delivery-riders' || path.startsWith('/admin/delivery-riders')) {
+    return ok([{ id: 1, name: 'Brian Kiprop', phone: '0733445566', status: 'verified', is_available: true, total_deliveries: 24 }]);
+  }
+  if (path === '/admin/analytics') {
+    return ok({ trends: buildTrends(14), revenue_total: 148500, growth: 14.2, top_markets: store.markets });
+  }
+  if (path === '/admin/maintenance/status') {
+    return NextResponse.json({
+      maintenance_mode: store.maintenanceMode,
+      app_version: '1.0.0-preview',
+      database: 'in-memory (mocked)',
+      cache: 'in-memory',
+      storage: 'local',
+    });
+  }
+  if (path.startsWith('/admin/maintenance/')) {
+    if (path.includes('toggle')) store.maintenanceMode = !store.maintenanceMode;
+    return ok({ maintenance_mode: store.maintenanceMode }, 'Maintenance action completed');
+  }
+
+  if (method === 'GET') {
+    const looksLikeList = /s$/.test(path) && !path.endsWith('status') && !path.endsWith('analytics');
+    return ok(looksLikeList ? [] : {});
+  }
+  return ok({}, 'Processed in preview mode');
+}
+
+export const GET = handle;
+export const POST = handle;
+export const PUT = handle;
+export const PATCH = handle;
+export const DELETE = handle;
+export const OPTIONS = handle;

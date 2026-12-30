@@ -39,7 +39,7 @@ function VerifyEmailConfirmContent() {
             return;
         }
 
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL || '/api';
 
         fetch(`${apiUrl}/auth/email/verify/${id}/${token}`, {
             method: 'GET',

@@ -27,7 +27,7 @@ class AdminSettingController extends Controller
      */
     public function publicIndex(): JsonResponse
     {
-        $settings = SystemSetting::where('group', 'fees')->get()->groupBy('group');
+        $settings = SystemSetting::whereIn('group', ['fees', 'delivery'])->get()->groupBy('group');
         return response()->json([
             'status' => 'success',
             'data' => $settings
