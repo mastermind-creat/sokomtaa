@@ -404,23 +404,25 @@ function CustomMpesaSection() {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 function WebPushSettingsRow() {
-    const { isSupported, isSubscribed, subscribe, unsubscribe } = useWebPush();
+    const { isSupported, isSubscribed, permission, error, subscribe, unsubscribe } = useWebPush();
     const [isLoading, setIsLoading] = React.useState(false);
 
     const handleToggle = async (checked: boolean) => {
         setIsLoading(true);
         try {
             if (checked) {
-                const success = await subscribe();
-                if (success) {
+                const res = await subscribe();
+                if (res.success) {
                     toast.success('Push notifications enabled!');
                 } else {
-                    toast.error('Could not enable push notifications.');
+                    toast.error(res.error || 'Could not enable push notifications.');
                 }
             } else {
-                const success = await unsubscribe();
-                if (success) {
+                const res = await unsubscribe();
+                if (res.success) {
                     toast.success('Push notifications disabled.');
+                } else {
+                    toast.error(res.error || 'Could not disable push notifications.');
                 }
             }
         } finally {
@@ -443,21 +445,45 @@ function WebPushSettingsRow() {
     }
 
     return (
-        <div className="flex items-center justify-between py-4 border-b border-gray-50 last:border-0">
-            <div className="min-w-0 pr-4">
-                <p className="font-semibold text-sm text-gray-900">Device Push Notifications</p>
-                <p className="text-xs text-gray-500 mt-0.5">Receive real-time alerts on your device home screen</p>
+        <div className="py-4 border-b border-gray-50 last:border-0 space-y-2.5">
+            <div className="flex items-center justify-between">
+                <div className="min-w-0 pr-4">
+                    <div className="flex items-center gap-2">
+                        <p className="font-semibold text-sm text-gray-900">Device Push Notifications</p>
+                        {isSubscribed && (
+                            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-green-100 text-green-700">
+                                Active
+                            </span>
+                        )}
+                    </div>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                        {permission === 'denied'
+                            ? 'Blocked in browser settings. Enable site notifications to activate.'
+                            : 'Receive real-time order and alert notifications on this device.'}
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => !isLoading && handleToggle(!isSubscribed)}
+                    disabled={isLoading}
+                    className={`relative w-12 h-6 rounded-full transition-colors shrink-0 ${isSubscribed ? 'bg-brand-600' : 'bg-gray-300'} ${isLoading ? 'opacity-50 cursor-wait' : ''}`}
+                    aria-label="Device Push Notifications"
+                    role="switch"
+                    aria-checked={isSubscribed}
+                >
+                    {isLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 text-white animate-spin absolute top-1.5 left-4" />
+                    ) : (
+                        <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${isSubscribed ? 'translate-x-6' : 'translate-x-0'}`} />
+                    )}
+                </button>
             </div>
-            <button
-                onClick={() => !isLoading && handleToggle(!isSubscribed)}
-                disabled={isLoading}
-                className={`relative w-12 h-6 rounded-full transition-colors shrink-0 ${isSubscribed ? 'bg-brand-600' : 'bg-gray-300'} ${isLoading ? 'opacity-50 cursor-wait' : ''}`}
-                aria-label="Device Push Notifications"
-                role="switch"
-                aria-checked={isSubscribed}
-            >
-                <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${isSubscribed ? 'translate-x-6' : 'translate-x-0'}`} />
-            </button>
+            {error && (
+                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium leading-relaxed">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span>{error}</span>
+                </div>
+            )}
         </div>
     );
 }

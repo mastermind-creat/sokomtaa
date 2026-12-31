@@ -769,8 +769,27 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   if (path === '/ping-session') {
     return NextResponse.json({ success: true });
   }
-  if (path === '/push-subscriptions/vapid-key') {
-    return ok({ publicKey: '', vapid_public_key: '' });
+  if (path === '/push-subscriptions/vapid-key' && method === 'GET') {
+    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '';
+    if (!publicKey) {
+      return NextResponse.json(
+        {
+          status: 'error',
+          message: 'VAPID keys are not configured on the server yet. Run: php artisan webpush:vapid',
+        },
+        { status: 503 }
+      );
+    }
+    return NextResponse.json({
+      status: 'success',
+      public_key: publicKey,
+    });
+  }
+  if (path === '/push-subscriptions' && method === 'POST') {
+    return NextResponse.json({ status: 'success', message: 'Subscription saved.' });
+  }
+  if (path === '/push-subscriptions' && method === 'DELETE') {
+    return NextResponse.json({ status: 'success', message: 'Subscription deleted.' });
   }
 
   if (path === '/stats' && method === 'GET') {
@@ -993,8 +1012,13 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
       let deliveryFee = 0;
       if (body.delivery_option && idx === 0) {
         const trader = store.traders.find((t) => t.id === product.trader_id) ?? product.trader;
-        const pLat = Number(trader?.market?.latitude ?? trader?.latitude ?? 0);
-        const pLng = Number(trader?.market?.longitude ?? trader?.longitude ?? 0);
+        const tLat = Number(trader?.latitude ?? 0);
+        const tLng = Number(trader?.longitude ?? 0);
+        const mLat = Number(trader?.market?.latitude ?? 0);
+        const mLng = Number(trader?.market?.longitude ?? 0);
+        const hasTraderPin = Number.isFinite(tLat) && Number.isFinite(tLng) && tLat !== 0 && tLng !== 0;
+        const pLat = hasTraderPin ? tLat : mLat;
+        const pLng = hasTraderPin ? tLng : mLng;
         deliveryFee = computeDeliveryFee(pLat, pLng, Number(body.delivery_latitude || 0), Number(body.delivery_longitude || 0));
       }
       const id = store.nextId++;
@@ -1045,8 +1069,13 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
       let deliveryFee = 0;
       if (body.delivery_option) {
         const trader = store.traders.find((t) => t.id === product.trader_id) ?? product.trader;
-        const pLat = Number(trader?.market?.latitude ?? trader?.latitude ?? 0);
-        const pLng = Number(trader?.market?.longitude ?? trader?.longitude ?? 0);
+        const tLat = Number(trader?.latitude ?? 0);
+        const tLng = Number(trader?.longitude ?? 0);
+        const mLat = Number(trader?.market?.latitude ?? 0);
+        const mLng = Number(trader?.market?.longitude ?? 0);
+        const hasTraderPin = Number.isFinite(tLat) && Number.isFinite(tLng) && tLat !== 0 && tLng !== 0;
+        const pLat = hasTraderPin ? tLat : mLat;
+        const pLng = hasTraderPin ? tLng : mLng;
         deliveryFee = computeDeliveryFee(pLat, pLng, Number(body.delivery_latitude || 0), Number(body.delivery_longitude || 0));
       }
       const id = store.nextId++;
@@ -1243,11 +1272,36 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     return ok(null, 'Report deleted');
   }
 
-  if (path === '/trader/me' && method === 'GET') return ok(store.traders[0]);
+  if (path === '/trader/me' && method === 'GET') {
+    const authUser = getAuthUser(req, store);
+    const trader = (authUser ? store.traders.find((t) => t.user_id === authUser.id) : null) ?? store.traders[0];
+    const market = store.markets.find((m) => m.id === trader.market_id) ?? trader.market ?? null;
+    const stall = store.stalls.find((s) => s.id === trader.stall_id) ?? trader.stall ?? null;
+    const user = store.users.find((u) => u.id === trader.user_id) ?? trader.user ?? null;
+    return ok({ ...trader, market, stall, user });
+  }
   if (path === '/trader/setup' || path === '/trader/update') {
     const body = await parseBody(req);
-    Object.assign(store.traders[0], body);
-    return ok(store.traders[0], 'Trader profile updated');
+    const authUser = getAuthUser(req, store);
+    const trader = (authUser ? store.traders.find((t) => t.user_id === authUser.id) : null) ?? store.traders[0];
+    const updates = { ...body };
+    if (updates.latitude !== undefined && updates.latitude !== null && updates.latitude !== '') {
+      updates.latitude = Number(updates.latitude);
+    }
+    if (updates.longitude !== undefined && updates.longitude !== null && updates.longitude !== '') {
+      updates.longitude = Number(updates.longitude);
+    }
+    Object.assign(trader, updates);
+    const market = store.markets.find((m) => m.id === trader.market_id) ?? trader.market ?? null;
+    const stall = store.stalls.find((s) => s.id === trader.stall_id) ?? trader.stall ?? null;
+    const user = store.users.find((u) => u.id === trader.user_id) ?? trader.user ?? null;
+    // Keep nested product.trader references in sync so delivery fee calculations use updated coordinates immediately
+    store.products.forEach((p) => {
+      if (p.trader_id === trader.id) {
+        p.trader = { ...trader, market, stall };
+      }
+    });
+    return ok({ ...trader, market, stall, user }, 'Trader profile updated');
   }
   if ((path === '/trader/stats' || path === '/trader/analytics/stats') && method === 'GET') {
     return ok({
@@ -1406,7 +1460,57 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     store.markets.push(item);
     return ok(item, 'Market created', 201);
   }
-  if (path === '/admin/traders' || path.startsWith('/admin/traders')) return ok(store.traders);
+  const adminVerifyMatch = path.match(/^\/admin\/traders\/(\d+)\/verify$/);
+  if (adminVerifyMatch && method === 'POST') {
+    const body = await parseBody(req);
+    const trader = store.traders.find((t) => t.id === Number(adminVerifyMatch[1]));
+    if (!trader) return fail('Trader not found', 404);
+    if (body.status) trader.verification_status = body.status;
+    if (body.status === 'rejected') trader.rejection_reason = body.reason || null;
+    if (body.status === 'verified') {
+      trader.rejection_reason = null;
+      trader.is_open = true;
+    }
+    return ok(trader, `Trader status updated to ${trader.verification_status}`);
+  }
+  if (path === '/admin/traders' || path.startsWith('/admin/traders')) {
+    const statusFilter = sp.get('verification_status');
+    const marketFilter = sp.get('market_id');
+    const searchFilter = (sp.get('search') || '').trim().toLowerCase();
+
+    const enriched = store.traders
+      .map((t) => {
+        const market = store.markets.find((m) => m.id === t.market_id) ?? t.market ?? null;
+        const stall = store.stalls.find((s) => s.id === t.stall_id) ?? t.stall ?? null;
+        const user = store.users.find((u) => u.id === t.user_id) ?? t.user ?? null;
+        const tLat = Number(t.latitude ?? 0);
+        const tLng = Number(t.longitude ?? 0);
+        const mLat = Number(market?.latitude ?? 0);
+        const mLng = Number(market?.longitude ?? 0);
+        const hasTrader = Number.isFinite(tLat) && Number.isFinite(tLng) && tLat !== 0 && tLng !== 0;
+        const hasMarket = Number.isFinite(mLat) && Number.isFinite(mLng) && mLat !== 0 && mLng !== 0;
+        let location_source: 'custom' | 'market' | 'none' = 'none';
+        if (hasTrader && (!hasMarket || Math.abs(tLat - mLat) > 0.00015 || Math.abs(tLng - mLng) > 0.00015)) {
+          location_source = 'custom';
+        } else if (hasTrader || hasMarket) {
+          location_source = 'market';
+        }
+        return { ...t, market, stall, user, location_source };
+      })
+      .filter((t) => {
+        if (statusFilter && t.verification_status !== statusFilter) return false;
+        if (marketFilter && String(t.market_id) !== String(marketFilter)) return false;
+        if (searchFilter) {
+          const hay = [t.business_name, t.user?.name, t.user?.phone, t.market?.name, t.stall?.stall_number]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(searchFilter)) return false;
+        }
+        return true;
+      });
+    return ok(enriched);
+  }
   if (path === '/admin/users' || path.startsWith('/admin/users')) return ok(paginate(store.users, req));
   if (path === '/admin/allocations') return ok(store.allocations);
   if (path === '/admin/applications' || path.startsWith('/admin/applications')) return ok(store.applications);

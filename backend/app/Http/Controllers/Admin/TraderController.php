@@ -51,6 +51,24 @@ class TraderController extends Controller
             ->map(function ($trader) {
                 // Append custom M-Pesa status without exposing raw credentials
                 $trader->custom_mpesa_active = $trader->hasValidCustomMpesa();
+
+                // Indicate whether coordinates are a custom stall pin, market default, or missing
+                $tLat = (float) ($trader->latitude ?? 0);
+                $tLng = (float) ($trader->longitude ?? 0);
+                $mLat = (float) ($trader->market?->latitude ?? 0);
+                $mLng = (float) ($trader->market?->longitude ?? 0);
+
+                $hasTrader = $tLat != 0.0 && $tLng != 0.0;
+                $hasMarket = $mLat != 0.0 && $mLng != 0.0;
+
+                if ($hasTrader && (!$hasMarket || abs($tLat - $mLat) > 0.00015 || abs($tLng - $mLng) > 0.00015)) {
+                    $trader->location_source = 'custom';
+                } elseif ($hasTrader || $hasMarket) {
+                    $trader->location_source = 'market';
+                } else {
+                    $trader->location_source = 'none';
+                }
+
                 return $trader;
             });
 

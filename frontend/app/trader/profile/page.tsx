@@ -18,6 +18,17 @@ import { uploadToCloudinary } from '@/lib/cloudinary';
 import { useAuthStore } from '@/store/authStore';
 
 import Image from 'next/image';
+import dynamic from 'next/dynamic';
+import { toast } from 'sonner';
+
+const StallLocationPickerMap = dynamic(() => import('@/components/map/StallLocationPickerMap'), {
+    ssr: false,
+    loading: () => (
+        <div className="h-64 sm:h-72 rounded-2xl bg-gray-100 border border-gray-200 animate-pulse flex items-center justify-center text-xs font-bold text-gray-400">
+            Loading map…
+        </div>
+    ),
+});
 
 interface TraderProfile {
     business_name: string;
@@ -40,8 +51,8 @@ interface TraderProfile {
     verification_status: 'unverified' | 'pending' | 'verified' | 'rejected';
     rejection_reason: string | null;
     user: { name: string; phone: string; email: string; };
-    market?: { id: number; name: string };
-    stall?: { stall_number: string };
+    market?: { id: number; name: string; latitude?: string | number | null; longitude?: string | number | null };
+    stall?: { stall_number: string; block?: string; zone?: string };
 }
 
 function FormField({ label, id, children, error }: { label: string; id: string; children: React.ReactNode; error?: string }) {
@@ -175,13 +186,64 @@ function extractError(err: unknown): string {
 interface LocationSectionProps {
     latitude: number | null;
     longitude: number | null;
+    marketLatitude?: string | number | null;
+    marketLongitude?: string | number | null;
+    marketName?: string;
+    stallLabel?: string;
+    hasUnsavedLocation?: boolean;
+    isSavingLocation?: boolean;
+    showDirectSave?: boolean;
     onCoordsChange: (lat: number, lng: number) => void;
+    onSaveLocation?: () => void;
 }
 
-function LocationSection({ latitude, longitude, onCoordsChange }: LocationSectionProps) {
+function toFiniteCoord(val: string | number | null | undefined): number | null {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) && n !== 0 ? n : null;
+}
+
+function LocationSection({
+    latitude,
+    longitude,
+    marketLatitude = null,
+    marketLongitude = null,
+    marketName,
+    stallLabel,
+    hasUnsavedLocation = false,
+    isSavingLocation = false,
+    showDirectSave = false,
+    onCoordsChange,
+    onSaveLocation,
+}: LocationSectionProps) {
     const [isLocating, setIsLocating] = React.useState(false);
-    const [locError, setLocError]     = React.useState<string | null>(null);
+    const [locError, setLocError] = React.useState<string | null>(null);
     const [justDetected, setJustDetected] = React.useState(false);
+    const [showManual, setShowManual] = React.useState(false);
+    const [latInput, setLatInput] = React.useState(latitude !== null ? String(latitude) : '');
+    const [lngInput, setLngInput] = React.useState(longitude !== null ? String(longitude) : '');
+
+    React.useEffect(() => {
+        setLatInput(latitude !== null ? String(latitude) : '');
+        setLngInput(longitude !== null ? String(longitude) : '');
+    }, [latitude, longitude]);
+
+    const parsedLat = toFiniteCoord(latitude);
+    const parsedLng = toFiniteCoord(longitude);
+    const parsedMarketLat = toFiniteCoord(marketLatitude);
+    const parsedMarketLng = toFiniteCoord(marketLongitude);
+
+    const hasCoords = parsedLat !== null && parsedLng !== null;
+    const hasMarketCoords = parsedMarketLat !== null && parsedMarketLng !== null;
+
+    const isMatchingMarket =
+        hasCoords &&
+        hasMarketCoords &&
+        Math.abs(parsedLat! - parsedMarketLat!) < 0.00015 &&
+        Math.abs(parsedLng! - parsedMarketLng!) < 0.00015;
+
+    const effectiveLat = parsedLat ?? parsedMarketLat;
+    const effectiveLng = parsedLng ?? parsedMarketLng;
 
     const detect = () => {
         if (!navigator.geolocation) {
@@ -194,82 +256,200 @@ function LocationSection({ latitude, longitude, onCoordsChange }: LocationSectio
 
         navigator.geolocation.getCurrentPosition(
             (pos) => {
-                onCoordsChange(pos.coords.latitude, pos.coords.longitude);
+                const lat = Number(pos.coords.latitude.toFixed(6));
+                const lng = Number(pos.coords.longitude.toFixed(6));
+                onCoordsChange(lat, lng);
                 setIsLocating(false);
                 setJustDetected(true);
-                setTimeout(() => setJustDetected(false), 4000);
+                setTimeout(() => setJustDetected(false), 5000);
             },
             (err) => {
                 setIsLocating(false);
                 if (err.code === err.PERMISSION_DENIED) {
-                    setLocError('Location access denied. Please allow it in your browser settings and try again.');
+                    setLocError('Location access denied. Allow it in your browser settings, or tap the map below to place your pin manually.');
                 } else if (err.code === err.TIMEOUT) {
-                    setLocError('Location timed out. Please try again in a clear outdoor area.');
+                    setLocError('Location timed out. Try again outdoors or tap the map below to pin your stall.');
                 } else {
-                    setLocError('Could not determine your location. Please try again.');
+                    setLocError('Could not determine your location. Tap the map below to pin your stall manually.');
                 }
             },
             { timeout: 12000, maximumAge: 60000, enableHighAccuracy: true }
         );
     };
 
-    const hasCoords = latitude !== null && longitude !== null;
+    const applyManualCoords = () => {
+        const lat = Number(latInput);
+        const lng = Number(lngInput);
+        if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+            setLocError('Latitude must be a number between -90 and 90.');
+            return;
+        }
+        if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+            setLocError('Longitude must be a number between -180 and 180.');
+            return;
+        }
+        setLocError(null);
+        onCoordsChange(Number(lat.toFixed(6)), Number(lng.toFixed(6)));
+        toast.success('Pin moved to entered coordinates');
+    };
+
+    const sourceBadge = hasCoords
+        ? isMatchingMarket
+            ? { label: 'Market Default', className: 'bg-amber-100 text-amber-800 border-amber-200' }
+            : { label: 'Custom Stall Pin', className: 'bg-green-100 text-green-800 border-green-200' }
+        : hasMarketCoords
+            ? { label: 'Using Market Center', className: 'bg-amber-100 text-amber-800 border-amber-200' }
+            : { label: 'Not Pinned', className: 'bg-rose-100 text-rose-700 border-rose-200' };
 
     return (
-        <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-8">
-            <h3 className="text-lg font-black text-green-950 mb-2 flex items-center gap-3">
-                <MapPin className="text-brand-600" /> Your Stall Location
-            </h3>
-            <p className="text-sm text-gray-500 font-medium mb-6 leading-relaxed">
-                Adding your GPS coordinates lets customers find you on the map.
-                Stand at your stall and tap the button below for best accuracy.
-            </p>
+        <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-6 sm:p-8 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <h3 className="text-lg font-black text-green-950 flex items-center gap-2.5">
+                        <MapPin className="text-brand-600 shrink-0" /> Your Stall Location
+                    </h3>
+                    <p className="text-xs sm:text-sm text-gray-500 font-medium mt-1.5 leading-relaxed max-w-xl">
+                        Your pinned location is used to calculate accurate delivery fees and help customers &amp; riders find your exact stall.
+                    </p>
+                </div>
+                <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border shrink-0 ${sourceBadge.className}`}>
+                    {sourceBadge.label}
+                </span>
+            </div>
 
-            {/* Current coordinates display */}
-            {hasCoords && (
-                <div className="mb-5 p-4 bg-green-50 border border-green-100 rounded-2xl flex items-center gap-3">
-                    <div className="w-10 h-10 bg-brand-600 rounded-xl flex items-center justify-center text-white shrink-0">
-                        <CheckCircle2 size={20} />
+            {/* Interactive Map Picker */}
+            <StallLocationPickerMap
+                latitude={effectiveLat}
+                longitude={effectiveLng}
+                marketLatitude={parsedMarketLat}
+                marketLongitude={parsedMarketLng}
+                marketName={marketName}
+                stallLabel={stallLabel || 'Your Stall'}
+                interactive
+                onChange={(lat, lng) => {
+                    setLocError(null);
+                    onCoordsChange(lat, lng);
+                }}
+            />
+
+            {/* Current coordinates readout */}
+            <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${hasCoords ? 'bg-green-50 border-green-100' : hasMarketCoords ? 'bg-amber-50 border-amber-100' : 'bg-rose-50 border-rose-100'}`}>
+                <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 ${hasCoords ? 'bg-brand-600' : hasMarketCoords ? 'bg-amber-500' : 'bg-rose-500'}`}>
+                        {hasCoords ? <CheckCircle2 size={20} /> : <MapPin size={20} />}
                     </div>
-                    <div>
-                        <p className="text-xs font-black text-green-950">Location Pinned</p>
-                        <p className="text-[11px] font-mono text-green-700 mt-0.5">
-                            {Number(latitude).toFixed(6)}, {Number(longitude).toFixed(6)}
+                    <div className="min-w-0">
+                        <p className="text-xs font-black text-green-950">
+                            {hasCoords ? 'Stall Coordinates Set' : hasMarketCoords ? 'Fallback to Market Coordinates' : 'No Location Pinned Yet'}
+                        </p>
+                        <p className="text-[11px] font-mono text-gray-700 mt-0.5 truncate">
+                            {effectiveLat !== null && effectiveLng !== null
+                                ? `${effectiveLat.toFixed(6)}, ${effectiveLng.toFixed(6)}`
+                                : 'Tap the map or detect GPS to set your pin'}
                         </p>
                     </div>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => setShowManual((v) => !v)}
+                    className="text-[11px] font-black uppercase tracking-wider text-brand-700 hover:text-brand-800 px-3 py-1.5 rounded-xl bg-white border border-gray-200 active:scale-95 transition-all"
+                >
+                    {showManual ? 'Hide Manual' : 'Edit Coords'}
+                </button>
+            </div>
+
+            {/* Manual lat/lng editor */}
+            {showManual && (
+                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                            <label htmlFor="stall-lat" className="text-[10px] font-black uppercase tracking-wider text-gray-500">Latitude</label>
+                            <input
+                                id="stall-lat"
+                                type="number"
+                                step="any"
+                                value={latInput}
+                                onChange={(e) => setLatInput(e.target.value)}
+                                placeholder="-1.287400"
+                                className="w-full h-11 px-3.5 bg-white border border-gray-200 rounded-xl font-mono text-sm font-bold focus:outline-none focus:border-brand-600"
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <label htmlFor="stall-lng" className="text-[10px] font-black uppercase tracking-wider text-gray-500">Longitude</label>
+                            <input
+                                id="stall-lng"
+                                type="number"
+                                step="any"
+                                value={lngInput}
+                                onChange={(e) => setLngInput(e.target.value)}
+                                placeholder="36.835800"
+                                className="w-full h-11 px-3.5 bg-white border border-gray-200 rounded-xl font-mono text-sm font-bold focus:outline-none focus:border-brand-600"
+                            />
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={applyManualCoords}
+                        className="h-10 px-4 bg-green-950 text-white rounded-xl text-[11px] font-black uppercase tracking-wider hover:bg-green-900 active:scale-95 transition-all"
+                    >
+                        Apply Coordinates
+                    </button>
                 </div>
             )}
 
             {/* Success flash */}
             {justDetected && (
-                <div className="mb-4 p-3 bg-brand-50 border border-brand-100 rounded-2xl text-sm font-bold text-brand-700 flex items-center gap-2">
-                    <Navigation2 size={16} /> Location detected! Tap Save below to keep it.
+                <div className="p-3 bg-brand-50 border border-brand-100 rounded-2xl text-xs sm:text-sm font-bold text-brand-700 flex items-center gap-2">
+                    <Navigation2 size={16} className="shrink-0" /> GPS pin detected! Save below to apply it to delivery fee calculations.
                 </div>
             )}
 
             {/* Error */}
             {locError && (
-                <div className="mb-4 p-3 bg-red-50 border border-red-100 rounded-2xl text-sm font-bold text-red-700 flex items-center gap-2">
-                    <AlertCircle size={16} /> {locError}
+                <div className="p-3 bg-red-50 border border-red-100 rounded-2xl text-xs sm:text-sm font-bold text-red-700 flex items-center gap-2">
+                    <AlertCircle size={16} className="shrink-0" /> <span>{locError}</span>
                 </div>
             )}
 
-            {/* Detect button */}
-            <button
-                type="button"
-                onClick={detect}
-                disabled={isLocating}
-                className="w-full h-14 flex items-center justify-center gap-3 bg-brand-600 text-white rounded-2xl font-black text-sm uppercase tracking-wider shadow-lg shadow-brand-200 hover:bg-brand-700 active:scale-95 transition-all disabled:opacity-60"
-            >
-                {isLocating
-                    ? <><Loader2 size={20} className="animate-spin" /> Detecting Location…</>
-                    : <><Navigation2 size={20} /> {hasCoords ? 'Update My Location' : 'Detect My Location'}</>
-                }
-            </button>
+            {/* Action buttons */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                    type="button"
+                    onClick={detect}
+                    disabled={isLocating}
+                    className="h-12 flex items-center justify-center gap-2.5 bg-brand-600 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg shadow-brand-200 hover:bg-brand-700 active:scale-95 transition-all disabled:opacity-60"
+                >
+                    {isLocating
+                        ? <><Loader2 size={17} className="animate-spin" /> Detecting GPS…</>
+                        : <><Navigation2 size={17} /> {hasCoords ? 'Use My Live GPS' : 'Detect My Location'}</>
+                    }
+                </button>
 
-            <p className="text-[10px] text-text-muted font-medium text-center mt-3">
-                Your browser will ask for location permission. This only runs when you tap the button.
-            </p>
+                {hasMarketCoords && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            onCoordsChange(Number(parsedMarketLat!.toFixed(6)), Number(parsedMarketLng!.toFixed(6)));
+                            toast.success(`Pin snapped to ${marketName || 'market'} center`);
+                        }}
+                        className="h-12 flex items-center justify-center gap-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-2xl font-black text-xs uppercase tracking-wider hover:bg-amber-100 active:scale-95 transition-all"
+                    >
+                        <Store size={16} /> Use Market Center
+                    </button>
+                )}
+            </div>
+
+            {showDirectSave && hasUnsavedLocation && onSaveLocation && (
+                <button
+                    type="button"
+                    onClick={onSaveLocation}
+                    disabled={isSavingLocation}
+                    className="w-full h-12 flex items-center justify-center gap-2 bg-green-950 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg hover:bg-green-900 active:scale-95 transition-all disabled:opacity-60"
+                >
+                    {isSavingLocation ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                    {isSavingLocation ? 'Saving Location…' : 'Save Stall Location'}
+                </button>
+            )}
         </section>
     );
 }
@@ -682,16 +862,34 @@ export default function TraderProfilePage() {
                                 </div>
                             </section>
 
-                            {/* GPS Location Section — independent traders only */}
-                            {(current.stall_type === 'independent' || isFirstTimeSetup) && (
-                                <LocationSection
-                                    latitude={current.latitude ?? null}
-                                    longitude={current.longitude ?? null}
-                                    onCoordsChange={(lat, lng) => {
-                                        setForm(f => ({ ...f, latitude: lat, longitude: lng }));
-                                    }}
-                                />
-                            )}
+                            {/* Stall GPS Location Section — visible to ALL traders for precise delivery fee calculation */}
+                            <LocationSection
+                                latitude={current.latitude ?? null}
+                                longitude={current.longitude ?? null}
+                                marketLatitude={current.market?.latitude ?? null}
+                                marketLongitude={current.market?.longitude ?? null}
+                                marketName={current.market?.name}
+                                stallLabel={current.business_name || (current.stall?.stall_number ? `Stall ${current.stall.stall_number}` : 'Your Stall')}
+                                hasUnsavedLocation={form.latitude !== undefined || form.longitude !== undefined}
+                                isSavingLocation={isUpdating}
+                                showDirectSave={!isFirstTimeSetup}
+                                onCoordsChange={(lat, lng) => {
+                                    setForm(f => ({ ...f, latitude: lat, longitude: lng }));
+                                }}
+                                onSaveLocation={() => {
+                                    const nextLat = form.latitude ?? current.latitude;
+                                    const nextLng = form.longitude ?? current.longitude;
+                                    if (nextLat !== undefined && nextLat !== null && nextLng !== undefined && nextLng !== null) {
+                                        saveProfile(
+                                            { latitude: Number(nextLat), longitude: Number(nextLng) },
+                                            {
+                                                onSuccess: () => toast.success('Stall location saved for delivery fee calculation'),
+                                                onError: () => toast.error('Failed to save stall location. Please try again.'),
+                                            }
+                                        );
+                                    }
+                                }}
+                            />
 
                             {/* Trading Hours Section */}
                             <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-8">

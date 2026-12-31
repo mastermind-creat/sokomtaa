@@ -1,4 +1,25 @@
 {
+  "app/admin/traders/page.tsx -> @/components/admin/TradersLocationMap": {
+    "id": "app/admin/traders/page.tsx -> @/components/admin/TradersLocationMap",
+    "files": [
+      "static/css/_app-pages-browser_components_admin_TradersLocationMap_tsx.css",
+      "static/chunks/_app-pages-browser_components_admin_TradersLocationMap_tsx.js"
+    ]
+  },
+  "app/admin/traders/page.tsx -> @/components/map/StallLocationPickerMap": {
+    "id": "app/admin/traders/page.tsx -> @/components/map/StallLocationPickerMap",
+    "files": [
+      "static/css/_app-pages-browser_components_map_StallLocationPickerMap_tsx.css",
+      "static/chunks/_app-pages-browser_components_map_StallLocationPickerMap_tsx.js"
+    ]
+  },
+  "app/trader/profile/page.tsx -> @/components/map/StallLocationPickerMap": {
+    "id": "app/trader/profile/page.tsx -> @/components/map/StallLocationPickerMap",
+    "files": [
+      "static/css/_app-pages-browser_components_map_StallLocationPickerMap_tsx.css",
+      "static/chunks/_app-pages-browser_components_map_StallLocationPickerMap_tsx.js"
+    ]
+  },
   "components/shared/BottomNav.tsx -> @/components/resident/CartFlow": {
     "id": "components/shared/BottomNav.tsx -> @/components/resident/CartFlow",
     "files": []

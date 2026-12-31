@@ -143,8 +143,14 @@ class ReservationController extends Controller
                 // Calculate dynamic delivery fee once for the entire cart order
                 $deliveryFee = 0.00;
                 if ($request->delivery_option && $index === 0) {
-                    $pickupLat = (float) ($product->trader->market?->latitude ?? $product->trader->latitude ?? 0);
-                    $pickupLng = (float) ($product->trader->market?->longitude ?? $product->trader->longitude ?? 0);
+                    $traderLat = (float) ($product->trader->latitude ?? 0);
+                    $traderLng = (float) ($product->trader->longitude ?? 0);
+                    $marketLat = (float) ($product->trader->market?->latitude ?? 0);
+                    $marketLng = (float) ($product->trader->market?->longitude ?? 0);
+
+                    $hasTraderPin = $traderLat != 0.0 && $traderLng != 0.0;
+                    $pickupLat = $hasTraderPin ? $traderLat : $marketLat;
+                    $pickupLng = $hasTraderPin ? $traderLng : $marketLng;
 
                     if ($pickupLat != 0.0 && $pickupLng != 0.0) {
                         $distance = $this->deliveryService->calculateDistance(
@@ -271,8 +277,14 @@ class ReservationController extends Controller
             $deliveryFee = 0.00;
             if ($request->delivery_option) {
                 $product->load('trader.market');
-                $pickupLat = (float) ($product->trader->market?->latitude ?? $product->trader->latitude ?? 0);
-                $pickupLng = (float) ($product->trader->market?->longitude ?? $product->trader->longitude ?? 0);
+                $traderLat = (float) ($product->trader->latitude ?? 0);
+                $traderLng = (float) ($product->trader->longitude ?? 0);
+                $marketLat = (float) ($product->trader->market?->latitude ?? 0);
+                $marketLng = (float) ($product->trader->market?->longitude ?? 0);
+
+                $hasTraderPin = $traderLat != 0.0 && $traderLng != 0.0;
+                $pickupLat = $hasTraderPin ? $traderLat : $marketLat;
+                $pickupLng = $hasTraderPin ? $traderLng : $marketLng;
 
                 if ($pickupLat != 0.0 && $pickupLng != 0.0) {
                     $distance = $this->deliveryService->calculateDistance(

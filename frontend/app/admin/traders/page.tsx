@@ -23,8 +23,55 @@ import {
     ShoppingBag,
     Award,
     Ban,
-    Loader2
+    Loader2,
+    Map as MapIcon,
+    LayoutGrid,
+    ExternalLink,
+    Navigation
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
+
+const TradersLocationMap = dynamic(() => import('@/components/admin/TradersLocationMap'), {
+    ssr: false,
+    loading: () => (
+        <div className="h-[460px] rounded-3xl bg-gray-100 border border-gray-200 animate-pulse flex items-center justify-center text-xs font-black uppercase tracking-widest text-gray-400">
+            Loading Traders Map…
+        </div>
+    ),
+});
+
+const StallLocationPickerMap = dynamic(() => import('@/components/map/StallLocationPickerMap'), {
+    ssr: false,
+    loading: () => (
+        <div className="h-48 rounded-2xl bg-gray-100 border border-gray-200 animate-pulse flex items-center justify-center text-xs font-bold text-gray-400">
+            Loading map…
+        </div>
+    ),
+});
+
+function getTraderLocationMeta(trader: Trader) {
+    const tLat = Number(trader.latitude ?? 0);
+    const tLng = Number(trader.longitude ?? 0);
+    const mLat = Number(trader.market?.latitude ?? 0);
+    const mLng = Number(trader.market?.longitude ?? 0);
+
+    const hasTrader = Number.isFinite(tLat) && Number.isFinite(tLng) && tLat !== 0 && tLng !== 0;
+    const hasMarket = Number.isFinite(mLat) && Number.isFinite(mLng) && mLat !== 0 && mLng !== 0;
+
+    if (trader.location_source === 'custom' && hasTrader) {
+        return { lat: tLat, lng: tLng, source: 'custom' as const };
+    }
+    if (trader.location_source === 'market') {
+        if (hasTrader) return { lat: tLat, lng: tLng, source: 'market' as const };
+        if (hasMarket) return { lat: mLat, lng: mLng, source: 'market' as const };
+    }
+    if (hasTrader && (!hasMarket || Math.abs(tLat - mLat) > 0.00015 || Math.abs(tLng - mLng) > 0.00015)) {
+        return { lat: tLat, lng: tLng, source: 'custom' as const };
+    }
+    if (hasTrader) return { lat: tLat, lng: tLng, source: 'market' as const };
+    if (hasMarket) return { lat: mLat, lng: mLng, source: 'market' as const };
+    return { lat: null, lng: null, source: 'none' as const };
+}
 import { motion, AnimatePresence } from 'framer-motion';
 import { ApiResponse, Trader } from '@/types';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -59,6 +106,8 @@ export default function AdminTradersPage() {
     const [rejectionReason, setRejectionReason] = useState('');
     const [smsTrader, setSmsTrader] = useState<Trader | null>(null);
     const [smsMessage, setSmsMessage] = useState('');
+    const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+    const [focusTraderId, setFocusTraderId] = useState<number | null>(null);
 
     const queryClient = useQueryClient();
 
@@ -122,10 +171,11 @@ export default function AdminTradersPage() {
         sendSmsMutation.mutate({ userId: smsTrader.user_id, message: smsMessage });
     };
 
+    const pinnedCount = traders.filter((tr) => getTraderLocationMeta(tr).source === 'custom').length;
     const stats = [
         { label: 'Active', value: traders.filter(t => t.verification_status === 'verified').length, icon: CheckCircle2, color: 'text-brand-600' },
         { label: 'Pending', value: traders.filter(t => t.verification_status === 'pending').length, icon: Clock, color: 'text-amber-600' },
-        { label: 'Integrity', value: '4.8', icon: Star, color: 'text-blue-600' },
+        { label: 'GPS Pinned', value: `${pinnedCount}/${traders.length}`, icon: MapPin, color: 'text-blue-600' },
     ];
 
     return (
@@ -169,26 +219,66 @@ export default function AdminTradersPage() {
                     </div>
                 </div>
                 
-                <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
-                    {['all', 'unverified', 'pending', 'verified', 'rejected'].map((status) => (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
+                        {['all', 'unverified', 'pending', 'verified', 'rejected'].map((status) => (
+                            <button
+                                key={status}
+                                onClick={() => setFilterStatus(status)}
+                                className={cn(
+                                    "px-5 h-10 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap border flex items-center justify-center gap-2",
+                                    filterStatus === status 
+                                        ? "bg-gray-950 text-white border-transparent shadow-lg" 
+                                        : "bg-white text-text-muted border-gray-100"
+                                )}
+                            >
+                                {status === 'all' && <Activity size={12} />}
+                                {status}
+                            </button>
+                        ))}
+                    </div>
+
+                    <div className="flex items-center gap-1 p-1 bg-white border border-gray-100 rounded-2xl shadow-sm shrink-0">
                         <button
-                            key={status}
-                            onClick={() => setFilterStatus(status)}
+                            type="button"
+                            onClick={() => setViewMode('list')}
                             className={cn(
-                                "px-5 h-10 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap border flex items-center justify-center gap-2",
-                                filterStatus === status 
-                                    ? "bg-gray-950 text-white border-transparent shadow-lg" 
-                                    : "bg-white text-text-muted border-gray-100"
+                                "h-9 px-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 transition-all",
+                                viewMode === 'list' ? 'bg-green-950 text-white shadow' : 'text-text-muted hover:text-green-950'
                             )}
                         >
-                            {status === 'all' && <Activity size={12} />}
-                            {status}
+                            <LayoutGrid size={13} /> List
                         </button>
-                    ))}
+                        <button
+                            type="button"
+                            onClick={() => setViewMode('map')}
+                            className={cn(
+                                "h-9 px-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 transition-all",
+                                viewMode === 'map' ? 'bg-green-950 text-white shadow' : 'text-text-muted hover:text-green-950'
+                            )}
+                        >
+                            <MapIcon size={13} /> Map
+                        </button>
+                    </div>
                 </div>
             </div>
 
-            {/* ── Merchant Ecosystem Grid ── */}
+            {/* ── Merchant Ecosystem Grid / Map ── */}
+            {viewMode === 'map' ? (
+                <div className="px-4">
+                    {isLoading ? (
+                        <div className="h-[460px] bg-gray-100 rounded-3xl animate-pulse flex items-center justify-center text-xs font-black uppercase tracking-widest text-gray-400">
+                            Loading Merchant Locations…
+                        </div>
+                    ) : (
+                        <TradersLocationMap
+                            traders={traders}
+                            focusTraderId={focusTraderId}
+                            onSelectTrader={(tr) => setReviewTrader(tr)}
+                        />
+                    )}
+                </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 px-4">
                 {isLoading ? (
                     <div className="p-10 text-center opacity-30 font-black uppercase tracking-widest text-[10px]">Auditing Registry...</div>
@@ -203,7 +293,9 @@ export default function AdminTradersPage() {
                         <p className="text-xs font-black uppercase tracking-widest">No traders found</p>
                     </div>
                 ) : (
-                    traders.map((trader) => (
+                    traders.map((trader) => {
+                        const loc = getTraderLocationMeta(trader);
+                        return (
                         <motion.div 
                             key={trader.id}
                             initial={{ opacity: 0, y: 10 }}
@@ -215,7 +307,7 @@ export default function AdminTradersPage() {
                                 onClick={() => setReviewTrader(trader)}
                             >
                                 <div className="flex items-start justify-between mb-6">
-                                    <div className="flex items-center gap-4">
+                                    <div className="flex items-center gap-4 min-w-0">
                                         <div className="w-14 h-14 bg-brand-50 text-brand-600 rounded-2xl flex items-center justify-center shadow-inner shrink-0 overflow-hidden border border-brand-100">
                                             {trader.avatar_url ? (
                                                 <img src={trader.avatar_url} className="w-full h-full object-cover" alt="" />
@@ -241,12 +333,15 @@ export default function AdminTradersPage() {
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-3 mb-6">
+                                <div className="grid grid-cols-2 gap-3 mb-3">
                                     <div className="bg-gray-50/50 p-3 rounded-2xl border border-gray-100">
-                                        <span className="text-[8px] font-black text-text-muted uppercase tracking-widest mb-1 block">Location</span>
+                                        <span className="text-[8px] font-black text-text-muted uppercase tracking-widest mb-1 block">Market &amp; Stall</span>
                                         <div className="flex items-center gap-1.5 text-[10px] font-bold text-green-950">
                                             <MapPin size={10} className="text-brand-500 shrink-0" />
-                                            <span className="truncate">{trader.market?.name || 'Unassigned'}</span>
+                                            <span className="truncate">
+                                                {trader.market?.name || 'Unassigned'}
+                                                {trader.stall?.stall_number ? ` · ${trader.stall.stall_number}` : ''}
+                                            </span>
                                         </div>
                                     </div>
                                     <div className="bg-gray-50/50 p-3 rounded-2xl border border-gray-100">
@@ -256,6 +351,43 @@ export default function AdminTradersPage() {
                                             <span>{trader.average_rating} ({trader.total_reviews})</span>
                                         </div>
                                     </div>
+                                </div>
+
+                                {/* GPS Location Strip */}
+                                <div className={cn(
+                                    "p-3 rounded-2xl border flex items-center justify-between gap-2",
+                                    loc.source === 'custom' && "bg-green-50/70 border-green-100",
+                                    loc.source === 'market' && "bg-amber-50/70 border-amber-100",
+                                    loc.source === 'none' && "bg-rose-50/70 border-rose-100"
+                                )}>
+                                    <div className="min-w-0">
+                                        <span className={cn(
+                                            "text-[8px] font-black uppercase tracking-widest block",
+                                            loc.source === 'custom' && "text-green-700",
+                                            loc.source === 'market' && "text-amber-700",
+                                            loc.source === 'none' && "text-rose-700"
+                                        )}>
+                                            {loc.source === 'custom' ? 'Exact Stall Pin' : loc.source === 'market' ? 'Market Default' : 'No GPS Coords'}
+                                        </span>
+                                        <p className="font-mono text-[10px] font-bold text-gray-700 truncate mt-0.5">
+                                            {loc.lat !== null && loc.lng !== null
+                                                ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`
+                                                : 'Pending trader pin'}
+                                        </p>
+                                    </div>
+                                    {loc.lat !== null && loc.lng !== null && (
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setFocusTraderId(trader.id);
+                                                setViewMode('map');
+                                            }}
+                                            className="h-8 px-2.5 bg-white border border-gray-200 rounded-xl text-[9px] font-black uppercase tracking-wider text-green-950 flex items-center gap-1 hover:bg-brand-50 hover:text-brand-700 shrink-0"
+                                        >
+                                            <Navigation size={10} /> Map
+                                        </button>
+                                    )}
                                 </div>
                             </div>
 
@@ -281,9 +413,11 @@ export default function AdminTradersPage() {
                                 </button>
                             </div>
                         </motion.div>
-                    ))
+                        );
+                    })
                 )}
             </div>
+            )}
 
             {/* Sticky Operational Command */}
             <div className="fixed bottom-24 right-4 left-4 lg:hidden z-40">
@@ -389,6 +523,65 @@ export default function AdminTradersPage() {
                                     </div>
                                 </div>
 
+                                {/* Stall Location Section */}
+                                {(() => {
+                                    const modalLoc = getTraderLocationMeta(reviewTrader);
+                                    const mLat = Number(reviewTrader.market?.latitude ?? 0) || null;
+                                    const mLng = Number(reviewTrader.market?.longitude ?? 0) || null;
+                                    return (
+                                        <div className="space-y-3">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <h4 className="text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Stall Location &amp; GPS</h4>
+                                                <span className={cn(
+                                                    "px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border",
+                                                    modalLoc.source === 'custom' && "bg-green-50 text-green-700 border-green-100",
+                                                    modalLoc.source === 'market' && "bg-amber-50 text-amber-700 border-amber-100",
+                                                    modalLoc.source === 'none' && "bg-rose-50 text-rose-700 border-rose-100"
+                                                )}>
+                                                    {modalLoc.source === 'custom' ? 'Exact Stall Pin' : modalLoc.source === 'market' ? 'Market Default' : 'Not Pinned'}
+                                                </span>
+                                            </div>
+                                            {modalLoc.lat !== null && modalLoc.lng !== null ? (
+                                                <div className="space-y-2.5">
+                                                    <StallLocationPickerMap
+                                                        latitude={modalLoc.lat}
+                                                        longitude={modalLoc.lng}
+                                                        marketLatitude={mLat}
+                                                        marketLongitude={mLng}
+                                                        marketName={reviewTrader.market?.name}
+                                                        stallLabel={reviewTrader.business_name}
+                                                        interactive={false}
+                                                        heightClassName="h-48"
+                                                    />
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-gray-50 rounded-2xl border border-gray-100">
+                                                        <div>
+                                                            <p className="text-xs font-black text-green-950">
+                                                                {reviewTrader.market?.name || 'Independent Location'}
+                                                                {reviewTrader.stall?.stall_number ? ` · Stall ${reviewTrader.stall.stall_number}` : ''}
+                                                            </p>
+                                                            <p className="font-mono text-[11px] text-gray-600 mt-0.5">
+                                                                {modalLoc.lat.toFixed(6)}, {modalLoc.lng.toFixed(6)}
+                                                            </p>
+                                                        </div>
+                                                        <a
+                                                            href={`https://www.google.com/maps?q=${modalLoc.lat},${modalLoc.lng}`}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="h-9 px-3 bg-white border border-gray-200 rounded-xl text-[10px] font-black uppercase tracking-wider text-brand-700 flex items-center gap-1.5 hover:bg-brand-50"
+                                                        >
+                                                            <ExternalLink size={12} /> Open Maps
+                                                        </a>
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <div className="p-4 bg-rose-50 border border-rose-100 rounded-2xl text-xs font-medium text-rose-700">
+                                                    No GPS coordinates pinned yet. Delivery fees will fall back to a default 3 km estimate until the trader pins their stall.
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })()}
+
                                 {/* Rejection Field */}
                                 <div className="space-y-4">
                                     <h4 className="text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Compliance Notes</h4>
@@ -418,7 +611,7 @@ export default function AdminTradersPage() {
                                         disabled={isReviewing}
                                         onClick={async () => {
                                             if(!rejectionReason) {
-                                                alert('Please provide a reason for rejection');
+                                                toast.error('Please provide a reason for rejection');
                                                 return;
                                             }
                                             setIsReviewing(true);
@@ -427,12 +620,14 @@ export default function AdminTradersPage() {
                                                     status: 'rejected',
                                                     reason: rejectionReason 
                                                 });
+                                                toast.success('Merchant application rejected');
+                                                setRejectionReason('');
                                                 setReviewTrader(null);
-                                                window.location.reload();
-                                            } catch (e) {
-                                                console.error(e);
+                                                queryClient.invalidateQueries({ queryKey: ['admin-traders'] });
+                                            } catch (e: any) {
+                                                toast.error(e?.message || 'Failed to reject application');
                                             } finally {
-                                                // setIsReviewing(false);
+                                                setIsReviewing(false);
                                             }
                                         }}
                                         className="flex-1 h-14 bg-white text-rose-600 border border-rose-100 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-rose-50 transition-all disabled:opacity-50"

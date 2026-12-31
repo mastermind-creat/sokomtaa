@@ -84,10 +84,13 @@ export default function CartFlow({ onClose }: CartFlowProps) {
     }, [user, deliveryOption]);
 
     const firstItem = items[0];
-    const rawPickupLat = firstItem?.trader?.market?.latitude ?? firstItem?.trader?.latitude;
-    const rawPickupLng = firstItem?.trader?.market?.longitude ?? firstItem?.trader?.longitude;
-    const pickupLat = rawPickupLat !== undefined && rawPickupLat !== null && rawPickupLat !== '' ? Number(rawPickupLat) : 0;
-    const pickupLng = rawPickupLng !== undefined && rawPickupLng !== null && rawPickupLng !== '' ? Number(rawPickupLng) : 0;
+    const traderLat = Number(firstItem?.trader?.latitude ?? 0);
+    const traderLng = Number(firstItem?.trader?.longitude ?? 0);
+    const marketLat = Number(firstItem?.trader?.market?.latitude ?? 0);
+    const marketLng = Number(firstItem?.trader?.market?.longitude ?? 0);
+    const hasTraderPin = Number.isFinite(traderLat) && Number.isFinite(traderLng) && traderLat !== 0 && traderLng !== 0;
+    const pickupLat = hasTraderPin ? traderLat : (Number.isFinite(marketLat) ? marketLat : 0);
+    const pickupLng = hasTraderPin ? traderLng : (Number.isFinite(marketLng) ? marketLng : 0);
 
     const calculateDistance = (lat1: number, lng1: number, lat2: number, lng2: number) => {
         const R = 6371; // Earth radius in km

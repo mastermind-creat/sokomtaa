@@ -150,6 +150,7 @@ export interface Trader {
     stall_type: 'managed' | 'independent';
     latitude: number | null;
     longitude: number | null;
+    location_source?: 'custom' | 'market' | 'none';
     id_front_url?: string | null;
     id_back_url?: string | null;
     selfie_url?: string | null;
