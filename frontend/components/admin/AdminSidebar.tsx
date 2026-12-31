@@ -22,7 +22,8 @@ import {
     ShieldCheck,
     GanttChartSquare,
     Terminal,
-    Activity
+    Activity,
+    Truck
 } from 'lucide-react';
 
 const Building2 = ({ size, className, strokeWidth }: { size?: number; className?: string; strokeWidth?: number }) => (
@@ -158,6 +159,7 @@ export default function AdminSidebar() {
                 { icon: Ticket, label: t('Fees'), path: '/admin/fees' },
                 { icon: CreditCard, label: 'Payment History', path: '/admin/payments' },
                 { icon: ShoppingBag, label: 'Reservations', path: '/admin/reservations' },
+                { icon: Truck, label: 'Delivery Settings', path: '/admin/delivery-settings' },
                 { icon: Star, label: 'Reviews', path: '/admin/reviews' },
                 { icon: FileText, label: 'System Reports', path: '/admin/reports' },
             ]

@@ -1,4 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  DeliveryDropPoint,
+  DeliveryFeeAuditLog,
+  DeliveryFeeBand,
+  DeliveryMode,
+  DeliverySettingItem,
+  RiderProfile,
+  canRiderAcceptJob,
+  feeFromBand,
+  getBandForDistance,
+  getFeeVersion,
+  getMaxBandKm,
+  getRiderLoadLimit,
+  getRiderRangeKm,
+  getSettingNum,
+  haversineKm,
+  isNewRider,
+  serializeForJobBoard,
+  suggestStopOrder,
+  validateBands,
+} from '@/lib/deliveryEngine';
 
 type Role = 'resident' | 'trader' | 'admin' | 'delivery';
 
@@ -27,6 +48,12 @@ interface MockStore {
   searchAliases: any[];
   auditLogs: any[];
   reports: any[];
+  deliveryFeeBands: DeliveryFeeBand[];
+  deliverySettings: DeliverySettingItem[];
+  deliveryFeeAuditLogs: DeliveryFeeAuditLog[];
+  deliveryDropPoints: DeliveryDropPoint[];
+  riderProfiles: RiderProfile[];
+  deliveryTransactions: any[];
   maintenanceMode: boolean;
   nextId: number;
 }
@@ -188,6 +215,26 @@ function createInitialStore(): MockStore {
       name: 'Brian Kiprop',
       phone: '0733445566',
       email: 'delivery@sokomtaa.co.ke',
+      email_verified: true,
+      role: 'delivery' as Role,
+      preferred_language: 'en',
+      phone_verified: true,
+    },
+    {
+      id: 5,
+      name: 'Samuel Mwangi',
+      phone: '0711000101',
+      email: 'foot.rider@sokomtaa.co.ke',
+      email_verified: true,
+      role: 'delivery' as Role,
+      preferred_language: 'en',
+      phone_verified: true,
+    },
+    {
+      id: 6,
+      name: 'Peter Omondi',
+      phone: '0711000102',
+      email: 'bicycle.rider@sokomtaa.co.ke',
       email_verified: true,
       role: 'delivery' as Role,
       preferred_language: 'en',
@@ -377,21 +424,31 @@ function createInitialStore(): MockStore {
     {
       id: 2,
       reservation_code: 'SM-10418',
+      delivery_code: 'SM-10418',
       resident_id: 1,
       trader_id: 2,
       product_id: 5,
       quantity: 4,
       unit_price: 40,
-      service_fee: 10,
-      total_amount: 170,
+      service_fee: 0,
+      total_amount: 190,
       status: 'ready',
       delivery_option: true,
-      delivery_status: 'assigned',
-      delivery_mtaa: 'Kilimani',
-      delivery_address: 'Ring Road Apartments, Gate B',
-      delivery_fee: 100,
-      rider_fee: 80,
-      created_at: nowIso(-3600 * 8 * 1000),
+      delivery_mode: 'na_rider',
+      delivery_rider_id: null,
+      delivery_status: 'pending_assignment',
+      delivery_mtaa: 'Muthurwa',
+      delivery_address: 'Muthurwa Flats, Block C, Door 4',
+      delivery_landmark: 'Blue gate near chemist',
+      delivery_latitude: -1.2925,
+      delivery_longitude: 36.842,
+      delivery_distance_km: 0.89,
+      delivery_fee: 20,
+      delivery_fee_version: 1,
+      rider_fee: 20,
+      system_delivery_fee: 0,
+      ready_at: nowIso(-15 * 60 * 1000),
+      created_at: nowIso(-3600 * 1000),
       product: products[4],
       resident: users[0],
       trader: traders[1],
@@ -399,6 +456,7 @@ function createInitialStore(): MockStore {
     {
       id: 3,
       reservation_code: 'SM-10402',
+      delivery_code: 'SM-10402',
       resident_id: 1,
       trader_id: 4,
       product_id: 12,
@@ -408,11 +466,77 @@ function createInitialStore(): MockStore {
       total_amount: 465,
       status: 'completed',
       delivery_option: false,
+      delivery_mode: 'pickup',
       picked_up_at: nowIso(-86400 * 1000),
       created_at: nowIso(-86400 * 2 * 1000),
       product: products[11],
       resident: users[0],
       trader: traders[3],
+    },
+    {
+      id: 4,
+      reservation_code: 'SM-10429',
+      delivery_code: 'SM-10429',
+      resident_id: 1,
+      trader_id: 1,
+      product_id: 1,
+      quantity: 3,
+      unit_price: 60,
+      service_fee: 0,
+      total_amount: 210,
+      status: 'ready',
+      delivery_option: true,
+      delivery_mode: 'na_rider',
+      delivery_rider_id: null,
+      delivery_status: 'pending_assignment',
+      delivery_mtaa: 'Ngara',
+      delivery_address: 'Ngara Park Road, Apt 9B',
+      delivery_landmark: 'Opposite Shell Petrol Station',
+      delivery_latitude: -1.2745,
+      delivery_longitude: 36.8265,
+      delivery_distance_km: 1.77,
+      delivery_fee: 30,
+      delivery_fee_version: 1,
+      rider_fee: 30,
+      system_delivery_fee: 0,
+      ready_at: nowIso(-50 * 60 * 1000),
+      unassigned_alert_sent_at: nowIso(-5 * 60 * 1000),
+      created_at: nowIso(-3600 * 2 * 1000),
+      product: products[0],
+      resident: users[0],
+      trader: traders[0],
+    },
+    {
+      id: 5,
+      reservation_code: 'SM-10433',
+      delivery_code: 'SM-10433',
+      resident_id: 1,
+      trader_id: 2,
+      product_id: 4,
+      quantity: 5,
+      unit_price: 120,
+      service_fee: 10,
+      total_amount: 690,
+      status: 'ready',
+      delivery_option: true,
+      delivery_mode: 'sasa',
+      delivery_rider_id: null,
+      delivery_status: 'pending_assignment',
+      delivery_mtaa: 'South B',
+      delivery_address: 'Sana Sana Estate, House 14',
+      delivery_landmark: 'Red roof next to kiosk',
+      delivery_latitude: -1.3095,
+      delivery_longitude: 36.8355,
+      delivery_distance_km: 2.46,
+      delivery_fee: 80,
+      delivery_fee_version: 1,
+      rider_fee: 80,
+      system_delivery_fee: 0,
+      ready_at: nowIso(-10 * 60 * 1000),
+      created_at: nowIso(-1800 * 1000),
+      product: products[3],
+      resident: users[0],
+      trader: traders[1],
     },
   ];
 
@@ -641,6 +765,132 @@ function createInitialStore(): MockStore {
     },
   ];
 
+  const deliveryFeeBands: DeliveryFeeBand[] = [
+    { id: 1, min_km: 0, max_km: 1, drop_point_fee: 10, na_rider_fee: 20, sasa_fee: 50, sort_order: 1 },
+    { id: 2, min_km: 1, max_km: 3, drop_point_fee: 10, na_rider_fee: 30, sasa_fee: 80, sort_order: 2 },
+    { id: 3, min_km: 3, max_km: 5, drop_point_fee: 20, na_rider_fee: 50, sasa_fee: 120, sort_order: 3 },
+  ];
+
+  const deliverySettings: DeliverySettingItem[] = [
+    { key: 'foot_range_km', value: '1', label: 'Foot Rider Range (km)' },
+    { key: 'bicycle_range_km', value: '3', label: 'Bicycle Rider Range (km)' },
+    { key: 'boda_range_km', value: '5', label: 'Boda Rider Range (km)' },
+    { key: 'foot_load_limit', value: '2', label: 'Foot Rider Load Limit (orders)' },
+    { key: 'bicycle_load_limit', value: '3', label: 'Bicycle Rider Load Limit (orders)' },
+    { key: 'boda_load_limit', value: '5', label: 'Boda Rider Load Limit (orders)' },
+    { key: 'heading_detour_km', value: '1', label: 'Heading-To Max Detour (km)' },
+    { key: 'collect_timeout_minutes', value: '15', label: 'Uncollected Job Release Timeout (min)' },
+    { key: 'ready_wait_alert_minutes', value: '45', label: 'Unassigned Customer Alert Timeout (min)' },
+    { key: 'new_rider_value_limit', value: '1000', label: 'New Rider Max Order Value (KSh)' },
+    { key: 'new_rider_min_completed', value: '5', label: 'Completed Orders to Graduate New Rider' },
+    { key: 'fee_version', value: '1', label: 'Current Delivery Fee Version' },
+  ];
+
+  const deliveryDropPoints: DeliveryDropPoint[] = [
+    { id: 1, market_id: 1, name: 'Wakulima Main Gate Kiosk', area: 'Muthurwa', landmark: 'Next to Security Booth', latitude: -1.2852, longitude: 36.8375, is_active: true },
+    { id: 2, market_id: 1, name: 'Muthurwa Matatu Stage Point', area: 'Muthurwa', landmark: 'Opposite Blue Stage Shelter', latitude: -1.2912, longitude: 36.8392, is_active: true },
+    { id: 3, market_id: 2, name: 'Toi Market Gate Drop Point', area: 'Kibera', landmark: 'Suna Road Entry', latitude: -1.3075, longitude: 36.7865, is_active: true },
+    { id: 4, market_id: 3, name: 'Gikomba Bridge Collection Point', area: 'Kamukunji', landmark: 'Next to Footbridge', latitude: -1.2830, longitude: 36.8510, is_active: true },
+  ];
+
+  const riderProfiles: RiderProfile[] = [
+    {
+      id: 1,
+      user_id: 4,
+      vehicle_type: 'boda',
+      license_plate: 'KMFA 482J',
+      license_number: 'DL-2024-88412',
+      id_document_url: 'https://demo.sokomtaa.co.ke/kyc/id-brian.jpg',
+      id_front_url: 'https://demo.sokomtaa.co.ke/kyc/id-brian-front.jpg',
+      id_back_url: 'https://demo.sokomtaa.co.ke/kyc/id-brian-back.jpg',
+      face_verification_url: 'https://demo.sokomtaa.co.ke/kyc/face-brian.jpg',
+      license_image_url: 'https://demo.sokomtaa.co.ke/kyc/dl-brian.jpg',
+      referee_name: 'Joseph Cheruiyot',
+      referee_phone: '0722111003',
+      insurance_number: 'INS-BODA-99210',
+      insurance_expiry: '2027-08-30',
+      has_helmet: true,
+      has_reflector: true,
+      verification_status: 'verified',
+      is_available: true,
+      is_suspended: false,
+      suspended_reason: null,
+      earnings_balance: 2640,
+      completed_deliveries_count: 24,
+      latitude: -1.2880,
+      longitude: 36.8350,
+      kyc_submitted_at: nowIso(-86400 * 14 * 1000),
+    },
+    {
+      id: 2,
+      user_id: 5,
+      vehicle_type: 'foot',
+      license_plate: null,
+      license_number: null,
+      id_document_url: 'https://demo.sokomtaa.co.ke/kyc/id-sam.jpg',
+      id_front_url: 'https://demo.sokomtaa.co.ke/kyc/id-sam-front.jpg',
+      id_back_url: 'https://demo.sokomtaa.co.ke/kyc/id-sam-back.jpg',
+      face_verification_url: 'https://demo.sokomtaa.co.ke/kyc/face-sam.jpg',
+      license_image_url: null,
+      referee_name: 'Jane Njeri',
+      referee_phone: '0722111001',
+      insurance_number: null,
+      insurance_expiry: null,
+      has_helmet: false,
+      has_reflector: true,
+      verification_status: 'verified',
+      is_available: true,
+      is_suspended: false,
+      suspended_reason: null,
+      earnings_balance: 420,
+      completed_deliveries_count: 8,
+      latitude: -1.2870,
+      longitude: 36.8360,
+      kyc_submitted_at: nowIso(-86400 * 9 * 1000),
+    },
+    {
+      id: 3,
+      user_id: 6,
+      vehicle_type: 'bicycle',
+      license_plate: null,
+      license_number: null,
+      id_document_url: 'https://demo.sokomtaa.co.ke/kyc/id-peter.jpg',
+      id_front_url: 'https://demo.sokomtaa.co.ke/kyc/id-peter-front.jpg',
+      id_back_url: 'https://demo.sokomtaa.co.ke/kyc/id-peter-back.jpg',
+      face_verification_url: 'https://demo.sokomtaa.co.ke/kyc/face-peter.jpg',
+      license_image_url: null,
+      referee_name: 'Mary Akinyi',
+      referee_phone: '0722111002',
+      insurance_number: null,
+      insurance_expiry: null,
+      has_helmet: true,
+      has_reflector: true,
+      verification_status: 'verified',
+      is_available: true,
+      is_suspended: false,
+      suspended_reason: null,
+      earnings_balance: 180,
+      completed_deliveries_count: 2, // new rider demo (value limit applies)
+      latitude: -1.2865,
+      longitude: 36.8345,
+      kyc_submitted_at: nowIso(-86400 * 3 * 1000),
+    },
+  ];
+
+  const deliveryFeeAuditLogs: DeliveryFeeAuditLog[] = [
+    {
+      id: 1,
+      admin_id: 3,
+      admin_name: 'Grace Otieno',
+      entity_type: 'band',
+      entity_id: null,
+      field: 'initial_seed',
+      old_value: null,
+      new_value: '0-1km (10/20/50), 1-3km (10/30/80), 3-5km (20/50/120)',
+      created_at: nowIso(-86400 * 7 * 1000),
+    },
+  ];
+
   return {
     users,
     regions,
@@ -666,6 +916,12 @@ function createInitialStore(): MockStore {
     searchAliases,
     auditLogs,
     reports,
+    deliveryFeeBands,
+    deliverySettings,
+    deliveryFeeAuditLogs,
+    deliveryDropPoints,
+    riderProfiles,
+    deliveryTransactions: [],
     maintenanceMode: false,
     nextId: 100,
   };
@@ -694,9 +950,139 @@ function getAuthUser(req: NextRequest, store: MockStore) {
   const match = token.match(/^mock-token-(\d+)-/);
   if (match) {
     const id = Number(match[1]);
-    return store.users.find((u) => u.id === id) ?? store.users[0];
+    return store.users.find((u) => u.id === id) ?? null;
   }
-  return store.users[0];
+  return null;
+}
+
+function runDeliveryHousekeeping(store: MockStore) {
+  const collectTimeoutMin = getSettingNum(store.deliverySettings, 'collect_timeout_minutes', 15);
+  const waitAlertMin = getSettingNum(store.deliverySettings, 'ready_wait_alert_minutes', 45);
+  const nowMs = Date.now();
+  let released = 0;
+  let alerted = 0;
+
+  for (const r of store.reservations) {
+    if (r.delivery_option && r.delivery_status === 'assigned' && r.delivery_rider_id && r.assigned_at) {
+      const assignedMs = new Date(r.assigned_at).getTime();
+      if (nowMs - assignedMs >= collectTimeoutMin * 60 * 1000) {
+        r.delivery_rider_id = null;
+        r.delivery_status = 'pending_assignment';
+        r.assigned_at = null;
+        released++;
+      }
+    }
+    if (
+      r.delivery_option &&
+      ['na_rider', 'sasa'].includes(r.delivery_mode) &&
+      r.status === 'ready' &&
+      r.delivery_status === 'pending_assignment' &&
+      !r.delivery_rider_id &&
+      !r.unassigned_alert_sent_at &&
+      r.ready_at
+    ) {
+      const readyMs = new Date(r.ready_at).getTime();
+      if (nowMs - readyMs >= waitAlertMin * 60 * 1000) {
+        r.unassigned_alert_sent_at = nowIso();
+        alerted++;
+      }
+    }
+  }
+  return { released, alerted };
+}
+
+function recordDeliveryAudit(
+  store: MockStore,
+  admin: any,
+  entity_type: DeliveryFeeAuditLog['entity_type'],
+  entity_id: number | null,
+  field: string,
+  old_value: string | null,
+  new_value: string | null
+) {
+  store.deliveryFeeAuditLogs.unshift({
+    id: store.nextId++,
+    admin_id: admin.id,
+    admin_name: admin.name || 'Admin',
+    entity_type,
+    entity_id,
+    field,
+    old_value,
+    new_value,
+    created_at: nowIso(),
+  });
+}
+
+function quoteMarketBasket(
+  store: MockStore,
+  market: any,
+  mode: DeliveryMode,
+  destLat: number | null,
+  destLng: number | null,
+  goodsValue: number,
+  dropPointId?: number | null
+) {
+  const mLat = Number(market?.latitude || 0);
+  const mLng = Number(market?.longitude || 0);
+  const hasCoords = mLat !== 0 && mLng !== 0 && destLat !== null && destLng !== null && (destLat !== 0 || destLng !== 0);
+  const distanceKm = hasCoords ? haversineKm(mLat, mLng, destLat!, destLng!) : null;
+  const band = distanceKm !== null ? getBandForDistance(distanceKm, store.deliveryFeeBands) : null;
+  const maxKm = getMaxBandKm(store.deliveryFeeBands);
+  const dropPoints = store.deliveryDropPoints.filter((d) => d.market_id === market.id && d.is_active);
+  const sortedBands = [...store.deliveryFeeBands].sort((a, b) => a.min_km - b.min_km);
+  const pickupOnly = hasCoords && band === null;
+
+  const options = {
+    pickup: { available: true, fee: 0, label: 'Pickup from stall' },
+    drop_point: {
+      available: dropPoints.length > 0 && (band !== null || !hasCoords),
+      fee: band ? Number(band.drop_point_fee) : sortedBands[0] ? Number(sortedBands[0].drop_point_fee) : null,
+      label: 'Drop point',
+    },
+    na_rider: {
+      available: band !== null,
+      fee: band ? Number(band.na_rider_fee) : null,
+      label: 'Niletee na Rider',
+    },
+    sasa: {
+      available: band !== null,
+      fee: band ? Number(band.sasa_fee) : null,
+      label: 'Niletee Sasa',
+    },
+  };
+
+  let selectedFee = 0;
+  if (mode === 'drop_point') {
+    const dp = dropPointId ? dropPoints.find((d) => d.id === dropPointId) : null;
+    if (dp && mLat && mLng && dp.latitude && dp.longitude) {
+      const dpDist = haversineKm(mLat, mLng, dp.latitude, dp.longitude);
+      const dpBand = getBandForDistance(dpDist, store.deliveryFeeBands);
+      selectedFee = dpBand ? Number(dpBand.drop_point_fee) : Number(options.drop_point.fee || 0);
+    } else {
+      selectedFee = Number(options.drop_point.fee || 0);
+    }
+  } else if (mode === 'na_rider' || mode === 'sasa') {
+    selectedFee = band ? feeFromBand(band, mode) : 0;
+  }
+
+  const highFeeWarning = mode !== 'pickup' && goodsValue > 0 && selectedFee > goodsValue * 0.5;
+  return {
+    market_id: market.id,
+    market_name: market.name,
+    distance_km: distanceKm,
+    max_delivery_distance_km: maxKm,
+    pickup_only: pickupOnly,
+    fee_version: getFeeVersion(store.deliverySettings),
+    goods_value: Math.round(goodsValue * 100) / 100,
+    selected_mode: mode,
+    delivery_fee: Math.round(selectedFee * 100) / 100,
+    high_fee_warning: highFeeWarning,
+    high_fee_message: highFeeWarning
+      ? 'Delivery fee is more than half of your goods value. Consider pickup, a drop point, or adding more items.'
+      : null,
+    options,
+    drop_points: dropPoints,
+  };
 }
 
 function detectRoleFromIdentifier(identifier: string): Role {
@@ -991,55 +1377,173 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     return ok(user, 'Default delivery address updated');
   }
 
-  const computeDeliveryFee = (pickupLat: number, pickupLng: number, destLat: number, destLng: number): number => {
-    let dist = 3.0;
-    if (pickupLat && pickupLng && destLat && destLng) {
-      const R = 6371;
-      const dLat = ((destLat - pickupLat) * Math.PI) / 180;
-      const dLng = ((destLng - pickupLng) * Math.PI) / 180;
-      const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((pickupLat * Math.PI) / 180) *
-          Math.cos((destLat * Math.PI) / 180) *
-          Math.sin(dLng / 2) *
-          Math.sin(dLng / 2);
-      dist = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 100) / 100;
+  if (path === '/delivery/drop-points' && method === 'GET') {
+    const mId = sp.get('market_id');
+    const items = store.deliveryDropPoints
+      .filter((d) => d.is_active && (!mId || String(d.market_id) === mId))
+      .map((d) => ({ ...d, market: store.markets.find((m) => m.id === d.market_id) ?? null }));
+    return ok(items);
+  }
+
+  if (path === '/delivery/quote' && method === 'POST') {
+    const body = await parseBody(req);
+    const items = Array.isArray(body.items) ? body.items : [];
+    const mode: DeliveryMode = ['pickup', 'drop_point', 'na_rider', 'sasa'].includes(body.delivery_mode)
+      ? body.delivery_mode
+      : 'pickup';
+    const destLat = body.delivery_latitude !== undefined && body.delivery_latitude !== null && body.delivery_latitude !== '' ? Number(body.delivery_latitude) : null;
+    const destLng = body.delivery_longitude !== undefined && body.delivery_longitude !== null && body.delivery_longitude !== '' ? Number(body.delivery_longitude) : null;
+    const dropPointId = body.drop_point_id ? Number(body.drop_point_id) : null;
+
+    const marketTotals = new Map<number, number>();
+    const marketsById = new Map<number, any>();
+    for (const item of items) {
+      const prod = store.products.find((p) => p.id === Number(item.product_id));
+      if (!prod) continue;
+      const trader = store.traders.find((t) => t.id === prod.trader_id) ?? prod.trader;
+      const market = store.markets.find((m) => m.id === trader?.market_id) ?? trader?.market;
+      if (!market) continue;
+      marketsById.set(market.id, market);
+      const sub = Number(prod.active_price ?? prod.price) * Math.max(1, Number(item.quantity || 1));
+      marketTotals.set(market.id, (marketTotals.get(market.id) ?? 0) + sub);
     }
-    const safeDist = Math.min(Math.max(0, dist), 15.0);
-    const rawFee = Math.round((50 + safeDist * 20) * 100) / 100;
-    return Math.max(20, Math.min(rawFee, 300));
-  };
+
+    const baskets: any[] = [];
+    let goodsTotal = 0;
+    let deliveryTotal = 0;
+    let anyPickupOnly = false;
+    let anyHighFee = false;
+
+    for (const [mId, gVal] of marketTotals.entries()) {
+      const q = quoteMarketBasket(store, marketsById.get(mId), mode, destLat, destLng, gVal, dropPointId);
+      baskets.push(q);
+      goodsTotal += gVal;
+      deliveryTotal += q.delivery_fee;
+      if (q.pickup_only) anyPickupOnly = true;
+      if (q.high_fee_warning) anyHighFee = true;
+    }
+
+    const serviceFee = goodsTotal > 200 ? 10 : 0;
+    return ok({
+      fee_version: getFeeVersion(store.deliverySettings),
+      goods_total: Math.round(goodsTotal * 100) / 100,
+      service_fee: serviceFee,
+      delivery_fee: Math.round(deliveryTotal * 100) / 100,
+      grand_total: Math.round((goodsTotal + serviceFee + deliveryTotal) * 100) / 100,
+      pickup_only: anyPickupOnly,
+      high_fee_warning: anyHighFee,
+      high_fee_message: anyHighFee
+        ? 'Delivery fee is more than half your goods value. You could switch to pickup, choose a drop point, or add more items.'
+        : null,
+      baskets,
+    });
+  }
 
   if (path === '/reservations/bulk' && method === 'POST') {
     const body = await parseBody(req);
     const user = getAuthUser(req, store) ?? store.users[0];
     const items = Array.isArray(body.items) ? body.items : [];
-    const totalSubtotal = items.reduce((sum: number, item: any) => {
+    if (items.length === 0) return fail('Cart is empty.', 422);
+
+    const mode: DeliveryMode = ['pickup', 'drop_point', 'na_rider', 'sasa'].includes(body.delivery_mode)
+      ? body.delivery_mode
+      : body.delivery_option
+        ? 'na_rider'
+        : 'pickup';
+    const isDelivery = mode !== 'pickup';
+
+    const destLat = body.delivery_latitude !== undefined && body.delivery_latitude !== null && body.delivery_latitude !== '' ? Number(body.delivery_latitude) : null;
+    const destLng = body.delivery_longitude !== undefined && body.delivery_longitude !== null && body.delivery_longitude !== '' ? Number(body.delivery_longitude) : null;
+    const dropPointId = body.drop_point_id ? Number(body.drop_point_id) : null;
+
+    if ((mode === 'na_rider' || mode === 'sasa') && (destLat === null || destLng === null || !Number.isFinite(destLat) || !Number.isFinite(destLng))) {
+      return fail('GPS coordinates are required for rider delivery. You can also choose pickup or a drop point.', 422);
+    }
+    if (mode === 'drop_point' && !dropPointId) {
+      return fail('Please select a drop point.', 422);
+    }
+
+    const marketTotals = new Map<number, number>();
+    const marketsById = new Map<number, any>();
+    let totalSubtotal = 0;
+
+    for (const item of items) {
       const p = store.products.find((prod) => prod.id === Number(item.product_id)) ?? store.products[0];
-      return sum + Number(p.active_price ?? p.price) * Math.max(1, Number(item.quantity || 1));
-    }, 0);
+      const sub = Number(p.active_price ?? p.price) * Math.max(1, Number(item.quantity || 1));
+      totalSubtotal += sub;
+      const trader = store.traders.find((t) => t.id === p.trader_id) ?? p.trader;
+      const market = store.markets.find((m) => m.id === trader?.market_id) ?? trader?.market;
+      if (market) {
+        marketsById.set(market.id, market);
+        marketTotals.set(market.id, (marketTotals.get(market.id) ?? 0) + sub);
+      }
+    }
+
+    const marketQuotes = new Map<number, any>();
+    let totalDeliveryFee = 0;
+    for (const [mId, gVal] of marketTotals.entries()) {
+      const q = quoteMarketBasket(store, marketsById.get(mId), mode, destLat, destLng, gVal, dropPointId);
+      if ((mode === 'na_rider' || mode === 'sasa') && q.pickup_only) {
+        return fail(`${q.market_name} is beyond the maximum delivery distance (${q.max_delivery_distance_km} km). Please choose pickup.`, 422);
+      }
+      marketQuotes.set(mId, q);
+      totalDeliveryFee += q.delivery_fee;
+    }
+
+    const currentFeeVersion = getFeeVersion(store.deliverySettings);
     const applyServiceFee = totalSubtotal > 200;
+    const serviceFeeTotal = applyServiceFee ? 10 : 0;
+
+    if (
+      isDelivery &&
+      body.quoted_delivery_fee !== undefined &&
+      body.quoted_delivery_fee !== null &&
+      Math.abs(Number(body.quoted_delivery_fee) - totalDeliveryFee) > 0.01
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'FEE_CHANGED',
+          message: 'Delivery fees changed during checkout. Please confirm the new total before paying.',
+          data: {
+            old_delivery_fee: Number(body.quoted_delivery_fee),
+            new_delivery_fee: totalDeliveryFee,
+            goods_total: totalSubtotal,
+            service_fee: serviceFeeTotal,
+            grand_total: totalSubtotal + serviceFeeTotal + totalDeliveryFee,
+            fee_version: currentFeeVersion,
+            baskets: Array.from(marketQuotes.values()),
+          },
+        },
+        { status: 409 }
+      );
+    }
+
+    const basketGroupId = `BKT-${store.nextId}`;
+    const chargedMarkets = new Set<number>();
     const created = items.map((item: any, idx: number) => {
       const product = store.products.find((p) => p.id === Number(item.product_id)) ?? store.products[0];
+      const trader = store.traders.find((t) => t.id === product.trader_id) ?? product.trader;
       const qty = Math.max(1, Number(item.quantity || 1));
       const unitPrice = Number(product.active_price ?? product.price);
       const serviceFee = idx === 0 && applyServiceFee ? 10 : 0;
+
       let deliveryFee = 0;
-      if (body.delivery_option && idx === 0) {
-        const trader = store.traders.find((t) => t.id === product.trader_id) ?? product.trader;
-        const tLat = Number(trader?.latitude ?? 0);
-        const tLng = Number(trader?.longitude ?? 0);
-        const mLat = Number(trader?.market?.latitude ?? 0);
-        const mLng = Number(trader?.market?.longitude ?? 0);
-        const hasTraderPin = Number.isFinite(tLat) && Number.isFinite(tLng) && tLat !== 0 && tLng !== 0;
-        const pLat = hasTraderPin ? tLat : mLat;
-        const pLng = hasTraderPin ? tLng : mLng;
-        deliveryFee = computeDeliveryFee(pLat, pLng, Number(body.delivery_latitude || 0), Number(body.delivery_longitude || 0));
+      let distKm: number | null = null;
+      const mId = trader?.market_id;
+      if (isDelivery && mId && !chargedMarkets.has(mId) && marketQuotes.has(mId)) {
+        const q = marketQuotes.get(mId);
+        deliveryFee = q.delivery_fee;
+        distKm = q.distance_km;
+        chargedMarkets.add(mId);
       }
+
       const id = store.nextId++;
+      const code = `SM-${10400 + id}`;
       const reservation = {
         id,
-        reservation_code: `SM-${10400 + id}`,
+        reservation_code: code,
+        delivery_code: code,
         resident_id: user.id,
         trader_id: product.trader_id,
         product_id: product.id,
@@ -1047,25 +1551,80 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
         unit_price: unitPrice,
         service_fee: serviceFee,
         delivery_fee: deliveryFee,
-        rider_fee: deliveryFee > 0 ? Math.round(deliveryFee * 0.8 * 100) / 100 : 0,
-        system_delivery_fee: deliveryFee > 0 ? Math.round(deliveryFee * 0.2 * 100) / 100 : 0,
+        delivery_fee_version: currentFeeVersion,
+        basket_group_id: basketGroupId,
+        rider_fee: deliveryFee, // 100% of delivery fee goes to rider in demo
+        system_delivery_fee: 0,
         total_amount: unitPrice * qty + serviceFee + deliveryFee,
         status: 'pending',
-        delivery_option: Boolean(body.delivery_option),
-        delivery_status: body.delivery_option ? 'pending_assignment' : null,
-        delivery_mtaa: body.delivery_mtaa ?? user.default_delivery_mtaa ?? null,
-        delivery_address: body.delivery_address ?? user.default_delivery_address ?? null,
+        delivery_option: isDelivery,
+        delivery_mode: mode,
+        drop_point_id: mode === 'drop_point' ? dropPointId : null,
+        delivery_status: mode === 'na_rider' || mode === 'sasa' ? 'pending_assignment' : mode === 'drop_point' ? 'drop_point_pending' : null,
+        delivery_rider_id: null,
+        delivery_mtaa: isDelivery ? (body.delivery_mtaa ?? user.default_delivery_mtaa ?? null) : null,
+        delivery_address: isDelivery ? (body.delivery_address ?? user.default_delivery_address ?? null) : null,
+        delivery_landmark: isDelivery ? (body.delivery_landmark ?? null) : null,
+        delivery_latitude: isDelivery ? destLat : null,
+        delivery_longitude: isDelivery ? destLng : null,
+        delivery_distance_km: distKm,
+        delivery_gps_accuracy_m: body.delivery_gps_accuracy_m ?? null,
         notes: body.notes ?? '',
+        refund_owed_amount: 0,
+        sasa_upgrade_diff: 0,
         pickup_deadline: nowIso(3600 * 24 * 1000),
+        ready_at: null,
+        assigned_at: null,
+        collected_at: null,
+        unassigned_alert_sent_at: null,
         created_at: nowIso(),
         product,
         resident: user,
-        trader: product.trader,
+        trader,
       };
       store.reservations.unshift(reservation);
       return reservation;
     });
     return ok(created, 'Bulk reservations created', 201);
+  }
+
+  const unassignedMatch = path.match(/^\/reservations\/(\d+)\/unassigned-action$/);
+  if (unassignedMatch && method === 'POST') {
+    const user = getAuthUser(req, store) ?? store.users[0];
+    const r = store.reservations.find((res) => res.id === Number(unassignedMatch[1]));
+    if (!r) return fail('Reservation not found', 404);
+    if (r.resident_id !== user.id && user.role !== 'admin') return fail('Forbidden', 403);
+    if (r.delivery_rider_id || r.delivery_status !== 'pending_assignment') {
+      return fail('A rider has already accepted this job.', 422);
+    }
+    const body = await parseBody(req);
+    const action = String(body.action || '');
+    if (action === 'wait') {
+      r.unassigned_alert_sent_at = nowIso();
+      return ok(r, 'We will keep looking for a rider.');
+    }
+    if (action === 'collect') {
+      const refund = Number(r.delivery_fee || 0);
+      r.delivery_option = false;
+      r.delivery_mode = 'pickup';
+      r.delivery_status = null;
+      r.refund_owed_amount = refund;
+      return ok(r, `Switched to stall pickup. KSh ${refund} recorded as refund owed.`);
+    }
+    if (action === 'upgrade_sasa') {
+      const market = store.markets.find((m) => m.id === (r.trader?.market_id ?? 1)) ?? store.markets[0];
+      const q = quoteMarketBasket(store, market, 'sasa', r.delivery_latitude, r.delivery_longitude, Number(r.unit_price) * Number(r.quantity));
+      if (q.pickup_only) return fail('Beyond maximum Sasa delivery distance.', 422);
+      const diff = Math.max(0, Math.round((q.delivery_fee - Number(r.delivery_fee || 0)) * 100) / 100);
+      r.delivery_mode = 'sasa';
+      r.sasa_upgrade_diff = diff;
+      r.delivery_fee = q.delivery_fee;
+      r.rider_fee = q.delivery_fee;
+      r.total_amount = Number(r.total_amount || 0) + diff;
+      r.delivery_fee_version = q.fee_version;
+      return ok({ reservation: r, upgrade_diff: diff }, `Upgraded to Niletee Sasa. Difference to pay: KSh ${diff}.`);
+    }
+    return fail('Invalid action', 422);
   }
 
   if (path === '/reservations') {
@@ -1084,14 +1643,11 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
       let deliveryFee = 0;
       if (body.delivery_option) {
         const trader = store.traders.find((t) => t.id === product.trader_id) ?? product.trader;
-        const tLat = Number(trader?.latitude ?? 0);
-        const tLng = Number(trader?.longitude ?? 0);
-        const mLat = Number(trader?.market?.latitude ?? 0);
-        const mLng = Number(trader?.market?.longitude ?? 0);
-        const hasTraderPin = Number.isFinite(tLat) && Number.isFinite(tLng) && tLat !== 0 && tLng !== 0;
-        const pLat = hasTraderPin ? tLat : mLat;
-        const pLng = hasTraderPin ? tLng : mLng;
-        deliveryFee = computeDeliveryFee(pLat, pLng, Number(body.delivery_latitude || 0), Number(body.delivery_longitude || 0));
+        const market = store.markets.find((m) => m.id === trader?.market_id) ?? trader?.market;
+        if (market) {
+          const q = quoteMarketBasket(store, market, body.delivery_mode || 'na_rider', Number(body.delivery_latitude || 0), Number(body.delivery_longitude || 0), subtotal);
+          deliveryFee = q.delivery_fee;
+        }
       }
       const id = store.nextId++;
       const reservation = {
@@ -1367,6 +1923,14 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     if (path.includes('products')) return ok(store.products.slice(0, 5));
     return ok({ trends: buildTrends(7), top_products: store.products.slice(0, 5) });
   }
+  const traderReadyMatch = path.match(/^\/trader\/reservations\/(\d+)\/ready$/);
+  if (traderReadyMatch && method === 'POST') {
+    const r = store.reservations.find((item) => item.id === Number(traderReadyMatch[1]));
+    if (!r) return fail('Reservation not found', 404);
+    r.status = 'ready';
+    r.ready_at = nowIso();
+    return ok(r, 'Order marked ready');
+  }
   if (path === '/trader/reservations/recent' || path === '/trader/reservations') return ok(store.reservations);
   if (path === '/trader/reviews' || path.startsWith('/trader/reviews/')) return ok(store.reviews);
   if (path === '/trader/complaints') return ok(store.complaints);
@@ -1437,13 +2001,467 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     }
   }
 
-  if (path === '/delivery/stats' && method === 'GET') {
-    return ok({ total_deliveries: 24, pending_deliveries: 2, completed_today: 3, total_earnings: 2640, rating: 4.9 });
+  // ── Delivery Rider Routes (strict role check + privacy stripping) ────────
+  if (path.startsWith('/delivery/')) {
+    runDeliveryHousekeeping(store);
+    const authUser = getAuthUser(req, store);
+    if (!authUser) return fail('Unauthenticated', 401);
+    if (authUser.role !== 'delivery') return fail('Forbidden: rider access only.', 403);
+
+    let profile = store.riderProfiles.find((p) => p.user_id === authUser.id);
+    if (!profile) {
+      profile = {
+        id: store.nextId++,
+        user_id: authUser.id,
+        vehicle_type: 'foot',
+        license_plate: null,
+        license_number: null,
+        id_document_url: null,
+        id_front_url: null,
+        id_back_url: null,
+        face_verification_url: null,
+        license_image_url: null,
+        referee_name: null,
+        referee_phone: null,
+        insurance_number: null,
+        insurance_expiry: null,
+        has_helmet: false,
+        has_reflector: false,
+        verification_status: 'not_submitted',
+        is_available: false,
+        is_suspended: false,
+        suspended_reason: null,
+        earnings_balance: 0,
+        completed_deliveries_count: 0,
+        latitude: -1.2874,
+        longitude: 36.8358,
+        kyc_submitted_at: null,
+      };
+      store.riderProfiles.push(profile);
+    }
+
+    if (path === '/delivery/profile' && method === 'GET') {
+      return ok(profile);
+    }
+
+    if (path === '/delivery/stats' && method === 'GET') {
+      const activeOrders = store.reservations.filter(
+        (r) => r.delivery_rider_id === authUser.id && ['assigned', 'picked_up', 'in_transit'].includes(r.delivery_status)
+      );
+      const completedCount = store.reservations.filter(
+        (r) => r.delivery_rider_id === authUser.id && r.delivery_status === 'delivered'
+      ).length;
+      const myTx = store.deliveryTransactions.filter((t) => t.user_id === authUser.id);
+      const todayEarnings = myTx.reduce((s, t) => s + Number(t.amount || 0), 0);
+      return ok({
+        profile,
+        completed_deliveries: Math.max(completedCount, profile.completed_deliveries_count),
+        active_deliveries: activeOrders.length,
+        load_limit: getRiderLoadLimit(profile, store.deliverySettings),
+        range_km: getRiderRangeKm(profile, store.deliverySettings),
+        is_new_rider: isNewRider(profile, store.deliverySettings),
+        new_rider_value_limit: getSettingNum(store.deliverySettings, 'new_rider_value_limit', 1000),
+        recent_transactions: myTx.slice(0, 20),
+        active_orders: activeOrders,
+        suggested_stops: suggestStopOrder(activeOrders, profile.latitude, profile.longitude),
+        today_earnings: todayEarnings,
+        total_earnings: profile.earnings_balance,
+      });
+    }
+
+    if ((path === '/delivery/orders' || path === '/delivery/pending-shipments') && method === 'GET') {
+      const jobs = store.reservations
+        .filter(
+          (r) =>
+            r.delivery_option &&
+            ['na_rider', 'sasa'].includes(r.delivery_mode) &&
+            r.status === 'ready' &&
+            r.delivery_status === 'pending_assignment' &&
+            !r.delivery_rider_id
+        )
+        .map((r) => serializeForJobBoard(r, store.markets, store.products));
+      return ok(jobs, 'Available delivery jobs retrieved.');
+    }
+
+    if (path === '/delivery/heading-to' && method === 'POST') {
+      const body = await parseBody(req);
+      const curLat = Number(body.current_lat);
+      const curLng = Number(body.current_lng);
+      const destLat = Number(body.dest_lat);
+      const destLng = Number(body.dest_lng);
+      if (!Number.isFinite(curLat) || !Number.isFinite(curLng) || !Number.isFinite(destLat) || !Number.isFinite(destLng)) {
+        return fail('Valid current and destination coordinates are required.', 422);
+      }
+      const detourLimit = getSettingNum(store.deliverySettings, 'heading_detour_km', 1.0);
+      const directDist = haversineKm(curLat, curLng, destLat, destLng);
+
+      const matches = store.reservations
+        .filter(
+          (r) =>
+            r.delivery_option &&
+            r.delivery_mode === 'na_rider' &&
+            r.status === 'ready' &&
+            r.delivery_status === 'pending_assignment' &&
+            !r.delivery_rider_id
+        )
+        .map((r) => {
+          const market = store.markets.find((m) => m.id === (r.trader?.market_id ?? 1)) ?? r.trader?.market;
+          const mLat = Number(market?.latitude || 0);
+          const mLng = Number(market?.longitude || 0);
+          const cLat = Number(r.delivery_latitude || 0);
+          const cLng = Number(r.delivery_longitude || 0);
+          if (!mLat || !cLat) return null;
+          const via = haversineKm(curLat, curLng, mLat, mLng) + haversineKm(mLat, mLng, cLat, cLng) + haversineKm(cLat, cLng, destLat, destLng);
+          const detour_km = Math.round(Math.max(0, via - directDist) * 100) / 100;
+          return { ...serializeForJobBoard(r, store.markets, store.products), detour_km };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null && item.detour_km <= detourLimit)
+        .sort((a, b) => a.detour_km - b.detour_km);
+
+      return ok({ detour_limit_km: detourLimit, jobs: matches });
+    }
+
+    if (path === '/delivery/orders/accept-batch' && method === 'POST') {
+      const body = await parseBody(req);
+      const ids: number[] = Array.isArray(body.order_ids) ? body.order_ids.map(Number) : [];
+      if (ids.length === 0) return fail('Select at least one job.', 422);
+
+      const active = store.reservations.filter(
+        (r) => r.delivery_rider_id === authUser.id && ['assigned', 'picked_up', 'in_transit'].includes(r.delivery_status)
+      );
+      const targetOrders = ids.map((id) => store.reservations.find((r) => r.id === id));
+      if (targetOrders.some((o) => !o)) return fail('One or more selected jobs were not found.', 404);
+
+      // Atomic pre-validation before mutating any order
+      const simulatedActive = [...active];
+      for (const order of targetOrders) {
+        const check = canRiderAcceptJob(profile, order, simulatedActive, store.deliverySettings);
+        if (!check.ok) return fail(check.reason, 422);
+        simulatedActive.push(order);
+      }
+
+      const tsNow = nowIso();
+      for (const order of targetOrders) {
+        order.delivery_rider_id = authUser.id;
+        order.delivery_status = 'assigned';
+        order.assigned_at = tsNow;
+      }
+      return ok(targetOrders, `${targetOrders.length} job(s) accepted.`);
+    }
+
+    const acceptMatch = path.match(/^\/delivery\/orders\/(\d+)\/accept$/);
+    if (acceptMatch && method === 'POST') {
+      const order = store.reservations.find((r) => r.id === Number(acceptMatch[1]));
+      if (!order) return fail('Order not found', 404);
+      const active = store.reservations.filter(
+        (r) => r.delivery_rider_id === authUser.id && ['assigned', 'picked_up', 'in_transit'].includes(r.delivery_status)
+      );
+      const check = canRiderAcceptJob(profile, order, active, store.deliverySettings);
+      if (!check.ok) return fail(check.reason, 422);
+
+      order.delivery_rider_id = authUser.id;
+      order.delivery_status = 'assigned';
+      order.assigned_at = nowIso();
+      return ok(order, 'Job accepted successfully.');
+    }
+
+    const pickupMatch = path.match(/^\/delivery\/orders\/(\d+)\/pickup$/);
+    if (pickupMatch && method === 'POST') {
+      const order = store.reservations.find((r) => r.id === Number(pickupMatch[1]));
+      if (!order) return fail('Order not found', 404);
+      if (order.delivery_rider_id !== authUser.id) return fail('Not assigned to you.', 403);
+      if (order.delivery_status !== 'assigned') return fail('Order must be assigned before collecting.', 422);
+      order.delivery_status = 'picked_up';
+      order.collected_at = nowIso();
+      return ok(order, 'Order marked as collected.');
+    }
+
+    const arriveMatch = path.match(/^\/delivery\/orders\/(\d+)\/notify-arrival$/);
+    if (arriveMatch && method === 'POST') {
+      const order = store.reservations.find((r) => r.id === Number(arriveMatch[1]));
+      if (!order) return fail('Order not found', 404);
+      if (order.delivery_rider_id !== authUser.id) return fail('Not assigned to you.', 403);
+      return ok(null, 'Arrival alert sent to customer (demo SMS simulated).');
+    }
+
+    const completeMatch = path.match(/^\/delivery\/orders\/(\d+)\/complete$/);
+    if (completeMatch && method === 'POST') {
+      const body = await parseBody(req);
+      const order = store.reservations.find((r) => r.id === Number(completeMatch[1]));
+      if (!order) return fail('Order not found', 404);
+      if (order.delivery_rider_id !== authUser.id) return fail('Not assigned to you.', 403);
+      const entered = String(body.pickup_code || '').trim().toUpperCase();
+      const expected = String(order.delivery_code || order.reservation_code || '').toUpperCase();
+      if (!entered || entered !== expected) {
+        return fail('Incorrect delivery code. Please check with the customer.', 422);
+      }
+      const payout = Math.round(Number(order.delivery_fee || 0) * 100) / 100;
+      order.delivery_status = 'delivered';
+      order.status = 'completed';
+      order.rider_fee = payout;
+      order.system_delivery_fee = 0;
+      order.picked_up_at = nowIso();
+      profile.earnings_balance = Math.round((profile.earnings_balance + payout) * 100) / 100;
+      profile.completed_deliveries_count = Number(profile.completed_deliveries_count || 0) + 1;
+      store.deliveryTransactions.unshift({
+        id: store.nextId++,
+        user_id: authUser.id,
+        reservation_id: order.id,
+        amount: payout,
+        platform_commission: 0,
+        type: 'credit',
+        created_at: nowIso(),
+        reservation: { reservation_code: order.reservation_code, product: order.product },
+      });
+      return ok(order, `Delivery complete! KSh ${payout} credited (100% fee).`);
+    }
+
+    if (path === '/delivery/toggle-availability' && method === 'POST') {
+      if (profile.is_suspended && !profile.is_available) return fail('Suspended riders cannot go online.', 403);
+      profile.is_available = !profile.is_available;
+      return ok(profile, profile.is_available ? 'You are now online.' : 'You are now offline.');
+    }
+
+    if (path === '/delivery/update-location' && method === 'POST') {
+      const body = await parseBody(req);
+      profile.latitude = Number(body.latitude);
+      profile.longitude = Number(body.longitude);
+      return ok(profile, 'Location updated.');
+    }
+
+    if (path === '/delivery/kyc' && method === 'POST') {
+      const body = await parseBody(req);
+      const vType = ['foot', 'bicycle', 'boda'].includes(String(body.vehicle_type)) ? body.vehicle_type : 'foot';
+      if (!body.referee_name || !body.referee_phone) {
+        return fail('Local referee name and phone are required.', 422);
+      }
+      if (vType === 'boda') {
+        if (!body.license_number || !body.license_plate || !body.insurance_number || !body.insurance_expiry) {
+          return fail('Boda riders must provide licence plate, licence number, insurance number, and expiry.', 422);
+        }
+        if (!body.has_helmet || !body.has_reflector) {
+          return fail('Boda riders must confirm helmet and reflector safety gear.', 422);
+        }
+      }
+      Object.assign(profile, {
+        vehicle_type: vType,
+        id_front_url: body.id_front_url ?? profile.id_front_url,
+        id_back_url: body.id_back_url ?? profile.id_back_url,
+        face_verification_url: body.face_verification_url ?? profile.face_verification_url,
+        license_image_url: body.license_image_url ?? profile.license_image_url,
+        license_plate: body.license_plate ?? null,
+        license_number: body.license_number ?? null,
+        insurance_number: body.insurance_number ?? null,
+        insurance_expiry: body.insurance_expiry ?? null,
+        has_helmet: Boolean(body.has_helmet),
+        has_reflector: Boolean(body.has_reflector),
+        referee_name: String(body.referee_name),
+        referee_phone: String(body.referee_phone),
+        verification_status: 'pending',
+        kyc_submitted_at: nowIso(),
+      });
+      return ok(profile, 'KYC submitted for admin review.');
+    }
+
+    if (path.startsWith('/delivery/wallet')) {
+      return ok({ balance: profile.earnings_balance, currency: 'KES', transactions: store.deliveryTransactions.filter((t) => t.user_id === authUser.id) });
+    }
+    return ok({ success: true }, 'Delivery updated');
   }
-  if (path === '/delivery/profile') return ok({ id: 1, user_id: 4, is_available: true, vehicle_type: 'boda', rating: 4.9, total_deliveries: 24 });
-  if (path === '/delivery/orders' || path === '/delivery/pending-shipments') return ok(store.reservations.filter((r) => r.delivery_option));
-  if (path.startsWith('/delivery/wallet')) return ok({ balance: 2640, currency: 'KES', transactions: store.walletTransactions });
-  if (path.startsWith('/delivery/')) return ok({ success: true }, 'Delivery updated');
+
+  // ── Admin-only guard for /admin/delivery-settings & /admin/delivery-riders ──
+  if (path.startsWith('/admin/delivery-settings') || path.startsWith('/admin/delivery-riders')) {
+    const authUser = getAuthUser(req, store);
+    if (!authUser) return fail('Unauthenticated', 401);
+    if (authUser.role !== 'admin') return fail('Forbidden: admin access only.', 403);
+
+    if (path === '/admin/delivery-settings' && method === 'GET') {
+      runDeliveryHousekeeping(store);
+      return ok({
+        bands: [...store.deliveryFeeBands].sort((a, b) => a.min_km - b.min_km),
+        settings: store.deliverySettings,
+        drop_points: store.deliveryDropPoints.map((d) => ({ ...d, market: store.markets.find((m) => m.id === d.market_id) ?? null })),
+        markets: store.markets.map((m) => ({
+          id: m.id,
+          name: m.name,
+          estate: m.estate,
+          location: m.location,
+          latitude: m.latitude,
+          longitude: m.longitude,
+          is_active: m.is_active,
+        })),
+        riders: store.riderProfiles.map((p) => ({
+          ...p,
+          user: store.users.find((u) => u.id === p.user_id) ?? null,
+        })),
+        audit_logs: store.deliveryFeeAuditLogs.slice(0, 100),
+        fee_version: getFeeVersion(store.deliverySettings),
+      });
+    }
+
+    if (path === '/admin/delivery-settings/bands' && method === 'PUT') {
+      const body = await parseBody(req);
+      const res = validateBands(body.bands);
+      if (!res.ok) return fail(res.error, 422);
+
+      const oldBands = JSON.stringify(store.deliveryFeeBands);
+      store.deliveryFeeBands = res.bands.map((b, idx) => ({ ...b, id: idx + 1 }));
+      const nextVer = getFeeVersion(store.deliverySettings) + 1;
+      const verItem = store.deliverySettings.find((s) => s.key === 'fee_version');
+      if (verItem) {
+        verItem.value = String(nextVer);
+        verItem.updated_by = authUser.id;
+        verItem.updated_at = nowIso();
+      } else {
+        store.deliverySettings.push({ key: 'fee_version', value: String(nextVer), label: 'Current Delivery Fee Version', updated_by: authUser.id, updated_at: nowIso() });
+      }
+      recordDeliveryAudit(store, authUser, 'band', null, 'fee_bands', oldBands, JSON.stringify(store.deliveryFeeBands));
+      return ok({ bands: store.deliveryFeeBands, fee_version: nextVer }, 'Delivery fee bands updated.');
+    }
+
+    if (path === '/admin/delivery-settings' && method === 'PUT') {
+      const body = await parseBody(req);
+      const input = body.settings && typeof body.settings === 'object' ? body.settings : body;
+      const allowed = [
+        'foot_range_km',
+        'bicycle_range_km',
+        'boda_range_km',
+        'foot_load_limit',
+        'bicycle_load_limit',
+        'boda_load_limit',
+        'heading_detour_km',
+        'collect_timeout_minutes',
+        'ready_wait_alert_minutes',
+        'new_rider_value_limit',
+        'new_rider_min_completed',
+      ];
+      for (const key of allowed) {
+        if (!(key in input)) continue;
+        const raw = input[key];
+        if (raw === null || raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
+          return fail(`Setting '${key}' must be a non-negative number.`, 422);
+        }
+        const newVal = String(raw);
+        const existing = store.deliverySettings.find((s) => s.key === key);
+        const oldVal = existing?.value ?? null;
+        if (oldVal !== newVal) {
+          if (existing) {
+            existing.value = newVal;
+            existing.updated_by = authUser.id;
+            existing.updated_at = nowIso();
+          } else {
+            store.deliverySettings.push({ key, value: newVal, label: key, updated_by: authUser.id, updated_at: nowIso() });
+          }
+          recordDeliveryAudit(store, authUser, 'setting', null, key, oldVal, newVal);
+        }
+      }
+      return ok(store.deliverySettings, 'Delivery settings saved.');
+    }
+
+    if (path === '/admin/delivery-settings/drop-points' && method === 'POST') {
+      const body = await parseBody(req);
+      if (!body.name || !body.market_id) return fail('Drop point name and market are required.', 422);
+      const dp: DeliveryDropPoint = {
+        id: store.nextId++,
+        market_id: Number(body.market_id),
+        name: String(body.name),
+        area: String(body.area || ''),
+        landmark: String(body.landmark || ''),
+        latitude: Number(body.latitude || 0),
+        longitude: Number(body.longitude || 0),
+        is_active: body.is_active !== false,
+      };
+      store.deliveryDropPoints.push(dp);
+      recordDeliveryAudit(store, authUser, 'drop_point', dp.id, 'created', null, JSON.stringify(dp));
+      return ok({ ...dp, market: store.markets.find((m) => m.id === dp.market_id) ?? null }, 'Drop point created.', 201);
+    }
+
+    const dpMatch = path.match(/^\/admin\/delivery-settings\/drop-points\/(\d+)$/);
+    if (dpMatch) {
+      const idx = store.deliveryDropPoints.findIndex((d) => d.id === Number(dpMatch[1]));
+      if (idx === -1) return fail('Drop point not found', 404);
+      if (method === 'DELETE') {
+        const [removed] = store.deliveryDropPoints.splice(idx, 1);
+        recordDeliveryAudit(store, authUser, 'drop_point', removed.id, 'deleted', JSON.stringify(removed), null);
+        return ok(null, 'Drop point deleted.');
+      }
+      if (method === 'PUT' || method === 'PATCH') {
+        const body = await parseBody(req);
+        const old = JSON.stringify(store.deliveryDropPoints[idx]);
+        Object.assign(store.deliveryDropPoints[idx], {
+          ...(body.name !== undefined ? { name: String(body.name) } : {}),
+          ...(body.area !== undefined ? { area: String(body.area) } : {}),
+          ...(body.landmark !== undefined ? { landmark: String(body.landmark) } : {}),
+          ...(body.latitude !== undefined ? { latitude: Number(body.latitude) } : {}),
+          ...(body.longitude !== undefined ? { longitude: Number(body.longitude) } : {}),
+          ...(body.is_active !== undefined ? { is_active: Boolean(body.is_active) } : {}),
+        });
+        recordDeliveryAudit(store, authUser, 'drop_point', store.deliveryDropPoints[idx].id, 'updated', old, JSON.stringify(store.deliveryDropPoints[idx]));
+        return ok(store.deliveryDropPoints[idx], 'Drop point updated.');
+      }
+    }
+
+    const mktCoordMatch = path.match(/^\/admin\/delivery-settings\/markets\/(\d+)$/);
+    if (mktCoordMatch && method === 'PUT') {
+      const mkt = store.markets.find((m) => m.id === Number(mktCoordMatch[1]));
+      if (!mkt) return fail('Market not found', 404);
+      const body = await parseBody(req);
+      const lat = Number(body.latitude);
+      const lng = Number(body.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return fail('Valid coordinates required.', 422);
+      const old = `${mkt.latitude},${mkt.longitude}`;
+      mkt.latitude = lat;
+      mkt.longitude = lng;
+      recordDeliveryAudit(store, authUser, 'market', mkt.id, 'coordinates', old, `${lat},${lng}`);
+      return ok(mkt, 'Market coordinates updated.');
+    }
+
+    if (path === '/admin/delivery-settings/audit-logs' && method === 'GET') {
+      return ok(store.deliveryFeeAuditLogs.slice(0, 200));
+    }
+
+    if (path === '/admin/delivery-riders' && method === 'GET') {
+      return ok(
+        store.riderProfiles.map((p) => {
+          const u = store.users.find((usr) => usr.id === p.user_id);
+          return { ...p, name: u?.name, phone: u?.phone, email: u?.email, user: u ?? null };
+        })
+      );
+    }
+
+    const riderActionMatch = path.match(/^\/admin\/delivery-riders\/(\d+)\/(verify|reject|suspend|unsuspend)$/);
+    if (riderActionMatch && method === 'PATCH') {
+      const profile = store.riderProfiles.find((p) => p.id === Number(riderActionMatch[1]));
+      if (!profile) return fail('Rider profile not found', 404);
+      const action = riderActionMatch[2];
+      const body = await parseBody(req);
+      if (action === 'verify') {
+        const old = profile.verification_status;
+        profile.verification_status = 'verified';
+        recordDeliveryAudit(store, authUser, 'rider', profile.id, 'verification_status', old, 'verified');
+        return ok(profile, 'Rider approved.');
+      }
+      if (action === 'reject') {
+        const old = profile.verification_status;
+        profile.verification_status = 'rejected';
+        recordDeliveryAudit(store, authUser, 'rider', profile.id, 'verification_status', old, 'rejected');
+        return ok(profile, 'Rider rejected.');
+      }
+      if (action === 'suspend') {
+        profile.is_suspended = true;
+        profile.is_available = false;
+        profile.suspended_reason = String(body.reason || 'Suspended by admin');
+        recordDeliveryAudit(store, authUser, 'rider', profile.id, 'is_suspended', 'false', `true (${profile.suspended_reason})`);
+        return ok(profile, 'Rider suspended.');
+      }
+      if (action === 'unsuspend') {
+        profile.is_suspended = false;
+        profile.suspended_reason = null;
+        recordDeliveryAudit(store, authUser, 'rider', profile.id, 'is_suspended', 'true', 'false');
+        return ok(profile, 'Rider reinstated.');
+      }
+    }
+  }
 
   if (path === '/admin/stats' && method === 'GET') {
     return ok({
@@ -1889,9 +2907,6 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   if (path === '/admin/audit-logs') return ok(store.auditLogs);
   if (path === '/admin/search-aliases') return ok(store.searchAliases);
   if (path === '/admin/settings' || path.startsWith('/admin/settings')) return ok(store.settings);
-  if (path === '/admin/delivery-riders' || path.startsWith('/admin/delivery-riders')) {
-    return ok([{ id: 1, name: 'Brian Kiprop', phone: '0733445566', status: 'verified', is_available: true, total_deliveries: 24 }]);
-  }
   if (path === '/admin/analytics') {
     return ok({ trends: buildTrends(14), revenue_total: 148500, growth: 14.2, top_markets: store.markets });
   }

@@ -20,6 +20,7 @@ class DatabaseSeeder extends Seeder
             CategorySeeder::class,
             AdminUserSeeder::class,
             SearchAliasSeeder::class,
+            DeliveryExtensionSeeder::class,
         ]);
     }
 }

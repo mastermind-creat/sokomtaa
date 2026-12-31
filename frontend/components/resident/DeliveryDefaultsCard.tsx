@@ -17,6 +17,8 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
     const [imagePreview, setImagePreview] = useState<string | null>(null);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [isPinging, setIsPinging] = useState(false);
+    const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
+    const [gpsError, setGpsError] = useState<string | null>(null);
 
     useEffect(() => {
         if (user && !isUpdating) {
@@ -30,21 +32,29 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
 
     const handlePingLocation = () => {
         setIsPinging(true);
+        setGpsError(null);
         if (!navigator.geolocation) {
-            toast.error('Geolocation is not supported by your browser.');
+            setGpsError('Geolocation is not supported on this device. You can still use Pickup or a Drop Point at checkout.');
             setIsPinging(false);
             return;
         }
 
         navigator.geolocation.getCurrentPosition(
             (position) => {
+                const acc = Math.round(position.coords.accuracy || 0);
                 setLatitude(position.coords.latitude.toFixed(6));
                 setLongitude(position.coords.longitude.toFixed(6));
+                setGpsAccuracy(acc);
                 setIsPinging(false);
-                toast.success('Delivery GPS coordinates captured.');
+                if (acc > 100) {
+                    toast.warning(`GPS accuracy is ~${acc} m. Try stepping outside and retrying, or adjust the coordinates.`);
+                } else {
+                    toast.success(`Delivery GPS captured (±${acc} m).`);
+                }
             },
             () => {
-                toast.error('Location permission denied or unavailable. Please allow location access.');
+                setGpsError('Could not capture GPS location. Retry or use Pickup / Drop Point at checkout.');
+                toast.error('Location unavailable. Retry or choose Pickup / Drop Point at checkout.');
                 setIsPinging(false);
             },
             { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -194,6 +204,16 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
                             />
                         </div>
                     </div>
+                    {gpsAccuracy !== null && gpsAccuracy > 100 && (
+                        <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+                            GPS accuracy is low (±{gpsAccuracy} m). Please retry outdoors or manually adjust the coordinates above.
+                        </p>
+                    )}
+                    {gpsError && (
+                        <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
+                            {gpsError}
+                        </p>
+                    )}
                 </div>
 
                 <div className="space-y-4 md:col-span-2">

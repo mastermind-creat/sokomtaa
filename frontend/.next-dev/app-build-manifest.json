@@ -11,30 +11,35 @@
       "static/chunks/main-app.js",
       "static/chunks/app/page.js"
     ],
-    "/profile/page": [
+    "/reservations/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/profile/page.js"
+      "static/chunks/app/reservations/page.js"
     ],
-    "/api/[...path]/route": [
+    "/delivery/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/api/[...path]/route.js"
+      "static/chunks/app/delivery/layout.js"
     ],
-    "/trader/layout": [
+    "/delivery/dashboard/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/trader/layout.js"
+      "static/chunks/app/delivery/dashboard/page.js"
     ],
-    "/trader/profile/page": [
+    "/delivery/kyc/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/trader/profile/page.js"
+      "static/chunks/app/delivery/kyc/page.js"
     ],
-    "/trader/dashboard/page": [
+    "/admin/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/trader/dashboard/page.js"
+      "static/chunks/app/admin/layout.js"
+    ],
+    "/admin/delivery-settings/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/admin/delivery-settings/page.js"
     ]
   }
 }

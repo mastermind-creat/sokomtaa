@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import api from '@/lib/api';
 import {
     ShoppingBag,
@@ -19,7 +20,8 @@ import {
     ArrowLeft,
     ChevronDown,
     Download,
-    History as HistoryIcon
+    History as HistoryIcon,
+    AlertTriangle
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import DashboardLayout from '@/components/shared/DashboardLayout';
@@ -32,12 +34,23 @@ type StatusFilter = 'all' | 'pending' | 'paid' | 'ready' | 'completed' | 'cancel
 
 export default function ResidentReservationsPage() {
     const router = useRouter();
+    const queryClient = useQueryClient();
     const [activeTab, setActiveTab] = useState<StatusFilter>('all');
     const [searchQuery, setSearchQuery] = useState('');
 
     const { data: reservationsData, isLoading } = useQuery<ApiResponse<Reservation[]>>({
         queryKey: ['reservations', activeTab],
         queryFn: () => api.get('/reservations', { params: { status: activeTab !== 'all' ? activeTab : undefined } }).then(res => res.data),
+    });
+
+    const unassignedActionMutation = useMutation({
+        mutationFn: async ({ id, action }: { id: number; action: 'wait' | 'collect' | 'upgrade_sasa' }) =>
+            api.post(`/reservations/${id}/unassigned-action`, { action }),
+        onSuccess: (res: any) => {
+            toast.success(res?.message || 'Preference saved.');
+            queryClient.invalidateQueries({ queryKey: ['reservations'] });
+        },
+        onError: (err: any) => toast.error(err?.response?.data?.message || 'Action failed.'),
     });
 
     const [selectedReceipt, setSelectedReceipt] = useState<Reservation | null>(null);
@@ -203,6 +216,51 @@ export default function ResidentReservationsPage() {
                         </div>
                     </div>
                 </div>
+
+                {/* 45-min Unassigned Rider Alerts */}
+                {reservations
+                    .filter((r: any) => r.unassigned_alert_sent_at && r.delivery_status === 'pending_assignment' && !r.delivery_rider_id)
+                    .map((r: any) => (
+                        <div key={`alert-${r.id}`} className="bg-amber-50 border-2 border-amber-200 rounded-3xl p-4 sm:p-5 space-y-3">
+                            <div className="flex items-start gap-3">
+                                <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={20} />
+                                <div>
+                                    <h3 className="text-sm font-black text-amber-950">No rider yet for #{r.reservation_code}</h3>
+                                    <p className="text-xs text-amber-900 mt-0.5">
+                                        Your order has been ready for over 45 minutes. Choose what you would like to do:
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    disabled={unassignedActionMutation.isPending}
+                                    onClick={() => unassignedActionMutation.mutate({ id: r.id, action: 'wait' })}
+                                    className="min-h-[48px] px-4 bg-white border border-amber-300 rounded-xl text-xs font-black text-amber-950 active:scale-95"
+                                >
+                                    Keep Waiting
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={unassignedActionMutation.isPending}
+                                    onClick={() => unassignedActionMutation.mutate({ id: r.id, action: 'collect' })}
+                                    className="min-h-[48px] px-4 bg-green-950 text-white rounded-xl text-xs font-black active:scale-95"
+                                >
+                                    Collect at Stall (Refund KSh {Number(r.delivery_fee || 0)})
+                                </button>
+                                {r.delivery_mode === 'na_rider' && (
+                                    <button
+                                        type="button"
+                                        disabled={unassignedActionMutation.isPending}
+                                        onClick={() => unassignedActionMutation.mutate({ id: r.id, action: 'upgrade_sasa' })}
+                                        className="min-h-[48px] px-4 bg-brand-600 text-white rounded-xl text-xs font-black active:scale-95"
+                                    >
+                                        Upgrade to Niletee Sasa
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    ))}
 
                 {/* Reservation Cards List */}
                 <div className="space-y-6">

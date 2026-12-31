@@ -1,739 +1,612 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { ApiResponse } from '@/types';
 import {
+    Bike,
+    CheckCircle2,
+    CheckSquare,
+    Clock,
+    DollarSign,
     MapPin,
     Navigation,
     Package,
     Phone,
-    CheckCircle2,
-    Clock,
-    AlertCircle,
     Power,
-    Check,
-    Loader2,
-    RefreshCw,
-    Search,
-    Store,
-    Upload,
+    Route,
     ShieldCheck,
-    XCircle,
-    FileText,
-    ShoppingBag,
+    Square,
     Truck,
-    History,
-    Bike,
-    User,
-    DollarSign,
-    CheckCircle
+    Wallet,
+    Zap,
+    Loader2,
+    ArrowRight,
 } from 'lucide-react';
-import api from '@/lib/api';
-import { useUIStore } from '@/store/uiStore';
-import { useAuthStore } from '@/store/authStore';
-import { useTranslation } from '@/hooks/useTranslation';
-import { useOffline } from '@/hooks/useOffline';
-import { motion, AnimatePresence } from 'framer-motion';
-import { cn } from '@/lib/utils';
 import Link from 'next/link';
-import { toast } from 'sonner';
 
-interface RiderProfile {
-    id: number;
-    vehicle_type: string;
-    vehicle_registration: string;
-    is_available: boolean;
-    earnings_balance: number;
-    verification_status: string;
-    latitude?: number;
-    longitude?: number;
-}
+type TabKey = 'board' | 'active' | 'earnings';
 
-interface RiderStats {
-    profile: RiderProfile;
-    completed_deliveries: number;
-    active_deliveries: number;
-    today_earnings: number;
-    recent_transactions: any[];
-    active_orders?: any[];
-}
+const DEST_PRESETS = [
+    { label: 'Wakulima Market', lat: -1.2874, lng: 36.8358 },
+    { label: 'Muthurwa', lat: -1.2925, lng: 36.8420 },
+    { label: 'Ngara', lat: -1.2745, lng: 36.8265 },
+    { label: 'South B', lat: -1.3095, lng: 36.8355 },
+    { label: 'Kilimani', lat: -1.2921, lng: 36.7856 },
+    { label: 'Kibera / Toi', lat: -1.3095, lng: 36.7845 },
+];
 
-export default function RiderDashboard() {
-    const { setPageTitle } = useUIStore();
-    const { user, refreshUser } = useAuthStore();
+export default function DeliveryDashboardPage() {
     const queryClient = useQueryClient();
-    const [coords, setCoords] = useState<{ lat: number; lng: number }>({ lat: -1.2921, lng: 36.8219 });
-    const [otpInputs, setOtpInputs] = useState<{ [key: number]: string }>({});
-    const [processingId, setProcessingId] = useState<number | null>(null);
-    const [completingId, setCompletingId] = useState<number | null>(null);
+    const [tab, setTab] = useState<TabKey>('board');
+    const [selectedIds, setSelectedIds] = useState<number[]>([]);
+    const [deliveryCodes, setDeliveryCodes] = useState<Record<number, string>>({});
 
-    useEffect(() => {
-        setPageTitle('Delivery Deck');
-        refreshUser();
+    // "I'm heading to..." state
+    const [showHeadingTo, setShowHeadingTo] = useState(false);
+    const [curLat, setCurLat] = useState('-1.2874');
+    const [curLng, setCurLng] = useState('36.8358');
+    const [destLat, setDestLat] = useState('-1.2925');
+    const [destLng, setDestLng] = useState('36.8420');
+    const [headingMatches, setHeadingMatches] = useState<any[] | null>(null);
+    const [detourLimitKm, setDetourLimitKm] = useState<number>(1);
 
-        // Get rider's current geo coordinates
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-                (pos) => {
-                    const newCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-                    setCoords(newCoords);
-                    // Update location on backend
-                    api.post('/delivery/update-location', {
-                        latitude: newCoords.lat,
-                        longitude: newCoords.lng
-                    }).catch(() => { });
-                },
-                () => { }
-            );
-        }
-    }, [setPageTitle, refreshUser]);
-
-    // Fetch stats, wallet balance, and recent transaction log
-    const { data: statsData, isLoading: statsLoading, refetch: refetchStats } = useQuery({
-        queryKey: ['rider-stats'],
-        queryFn: () => api.get<never, { data: RiderStats }>('/delivery/stats').then(res => res.data),
-        refetchInterval: 10000,
+    const { data: statsRes, isLoading: statsLoading } = useQuery<ApiResponse<any>>({
+        queryKey: ['delivery-stats'],
+        queryFn: () => api.get('/delivery/stats'),
+        refetchInterval: 20000,
     });
-    const stats = statsData;
+
+    const { data: boardRes, isLoading: boardLoading } = useQuery<ApiResponse<any[]>>({
+        queryKey: ['delivery-board'],
+        queryFn: () => api.get('/delivery/orders'),
+        refetchInterval: 15000,
+    });
+
+    const stats = statsRes?.data;
     const profile = stats?.profile;
+    const activeOrders: any[] = stats?.active_orders || [];
+    const suggestedStops: any[] = stats?.suggested_stops || [];
+    const transactions: any[] = stats?.recent_transactions || [];
+    const jobs: any[] = headingMatches !== null ? headingMatches : (boardRes?.data || []);
 
-    // Fetch ALL pending shipments (no geo filter) — visible even when offline
-    const { data: pendingData, isLoading: pendingLoading, refetch: refetchPending } = useQuery({
-        queryKey: ['rider-pending-shipments'],
-        queryFn: () => api.get<never, { data: any[] }>('/delivery/pending-shipments').then(res => res.data),
-        refetchInterval: 8000,
-    });
-    const pendingShipments = pendingData || [];
+    const refreshAll = () => {
+        queryClient.invalidateQueries({ queryKey: ['delivery-stats'] });
+        queryClient.invalidateQueries({ queryKey: ['delivery-board'] });
+    };
 
-    // Fetch geo-filtered nearby pool (only when online)
-    const { data: poolData, isLoading: poolLoading, refetch: refetchPool } = useQuery({
-        queryKey: ['rider-orders-pool', coords],
-        queryFn: () => api.get<never, { data: any[] }>(`/delivery/orders?lat=${coords.lat}&lng=${coords.lng}`).then(res => res.data),
-        enabled: !!profile?.is_available,
-        refetchInterval: 5000,
-    });
-    const ordersPool = poolData || [];
-
-    // Mutations
-    const toggleMutation = useMutation({
+    const toggleAvailMutation = useMutation({
         mutationFn: () => api.post('/delivery/toggle-availability'),
-        onSuccess: () => {
-            toast.success("Availability status updated successfully!");
-            queryClient.invalidateQueries({ queryKey: ['rider-stats'] });
-            queryClient.invalidateQueries({ queryKey: ['rider-orders-pool'] });
-        }
+        onSuccess: (res: any) => {
+            toast.success(res?.message || 'Status updated');
+            refreshAll();
+        },
+        onError: (err: any) => toast.error(err?.response?.data?.message || 'Failed to update status'),
     });
 
-    const acceptMutation = useMutation({
+    const acceptSingleMutation = useMutation({
         mutationFn: (id: number) => api.post(`/delivery/orders/${id}/accept`),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['rider-stats'] });
-            queryClient.invalidateQueries({ queryKey: ['rider-orders-pool'] });
-        }
+            toast.success('Job accepted! Exact address & phone are now visible in My Jobs.');
+            setSelectedIds([]);
+            setHeadingMatches(null);
+            refreshAll();
+            setTab('active');
+        },
+        onError: (err: any) => toast.error(err?.response?.data?.message || 'Could not accept job'),
+    });
+
+    const acceptBatchMutation = useMutation({
+        mutationFn: (ids: number[]) => api.post('/delivery/orders/accept-batch', { order_ids: ids }),
+        onSuccess: (res: any) => {
+            toast.success(res?.message || 'Selected jobs accepted!');
+            setSelectedIds([]);
+            setHeadingMatches(null);
+            refreshAll();
+            setTab('active');
+        },
+        onError: (err: any) => toast.error(err?.response?.data?.message || 'Batch accept rejected'),
+    });
+
+    const headingToMutation = useMutation({
+        mutationFn: () =>
+            api.post('/delivery/heading-to', {
+                current_lat: Number(curLat),
+                current_lng: Number(curLng),
+                dest_lat: Number(destLat),
+                dest_lng: Number(destLng),
+            }),
+        onSuccess: (res: any) => {
+            setDetourLimitKm(Number(res?.data?.detour_limit_km ?? 1));
+            setHeadingMatches(res?.data?.jobs || []);
+            toast.success(`Found ${res?.data?.jobs?.length || 0} matching Na Rider job(s) on your route.`);
+        },
+        onError: (err: any) => toast.error(err?.response?.data?.message || 'Could not filter route jobs'),
     });
 
     const pickupMutation = useMutation({
         mutationFn: (id: number) => api.post(`/delivery/orders/${id}/pickup`),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['rider-stats'] });
-        }
+            toast.success('Marked as collected!');
+            refreshAll();
+        },
+        onError: (err: any) => toast.error(err?.response?.data?.message || 'Failed to mark collected'),
     });
 
-    const arrivalMutation = useMutation({
+    const arriveMutation = useMutation({
         mutationFn: (id: number) => api.post(`/delivery/orders/${id}/notify-arrival`),
-        onSuccess: () => {
-            // Success alerts now handled by toast
-        }
+        onSuccess: (res: any) => toast.success(res?.message || 'Customer notified!'),
+        onError: (err: any) => toast.error(err?.response?.data?.message || 'Could not notify customer'),
     });
 
     const completeMutation = useMutation({
         mutationFn: ({ id, code }: { id: number; code: string }) =>
             api.post(`/delivery/orders/${id}/complete`, { pickup_code: code }),
-        onSuccess: () => {
-            // Bust all caches that show earnings so every view reflects the
-            // new balance immediately — without waiting for polling intervals.
-            queryClient.invalidateQueries({ queryKey: ['rider-stats'] });
-            queryClient.invalidateQueries({ queryKey: ['rider-orders-pool'] });
-            queryClient.invalidateQueries({ queryKey: ['deliveryProfile'] }); // wallet page balance
-            queryClient.invalidateQueries({ queryKey: ['riderWithdrawals'] }); // wallet tx history
-            setOtpInputs({});
-        }
+        onSuccess: (res: any) => {
+            toast.success(res?.message || 'Delivery completed and fee credited!');
+            setDeliveryCodes({});
+            refreshAll();
+        },
+        onError: (err: any) => toast.error(err?.response?.data?.message || 'Incorrect delivery code'),
     });
 
-    const handleAccept = async (id: number) => {
-        setProcessingId(id);
-        try {
-            await acceptMutation.mutateAsync(id);
-            toast.success("Shipment accepted! It is now in your Active list.");
-            refetchStats();
-        } catch (err: any) {
-            const errMsg = err.response?.data?.message || "This shipment has already been claimed by another rider!";
-            toast.error(errMsg, { duration: 5000 });
-            // Immediately refresh the pool so the claimed order vanishes
-            refetchPool();
-        }
-        setProcessingId(null);
-    };
-
-    const handlePickup = async (id: number) => {
-        setProcessingId(id);
-        try {
-            await pickupMutation.mutateAsync(id);
-            toast.success("Stall pickup confirmed! Package is now in transit.");
-            refetchStats();
-        } catch (err: any) {
-            toast.error(err.response?.data?.message || "Failed to confirm pickup.");
-        }
-        setProcessingId(null);
-    };
-
-    const handleArrival = async (id: number) => {
-        setProcessingId(id);
-        try {
-            await arrivalMutation.mutateAsync(id);
-            toast.success("Customer notified successfully via SMS and in-app banner!", { duration: 4000 });
-        } catch (err: any) {
-            toast.error(err.response?.data?.message || "Failed to send arrival notification.");
-        }
-        setProcessingId(null);
-    };
-
-    const handleComplete = async (id: number) => {
-        const code = otpInputs[id];
-        if (!code) {
-            toast.error("Please enter the resident's verification code to cash out.");
+    const captureMyGps = () => {
+        if (!navigator.geolocation) {
+            toast.error('GPS not supported on this device.');
             return;
         }
-        setCompletingId(id);
-        try {
-            await completeMutation.mutateAsync({ id, code });
-            toast.success("Verification successful! Earnings have been credited to your wallet.");
-            refetchStats();
-        } catch (err: any) {
-            toast.error(err.response?.data?.message || "Verification code is incorrect.");
-        }
-        setCompletingId(null);
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                setCurLat(pos.coords.latitude.toFixed(5));
+                setCurLng(pos.coords.longitude.toFixed(5));
+                toast.success('Current position captured.');
+            },
+            () => toast.error('Could not capture GPS. You can keep or edit coordinates manually.'),
+            { enableHighAccuracy: true, timeout: 8000 }
+        );
     };
 
-    const kycStatus = profile?.verification_status; // not_submitted | pending | verified | rejected
-    const isNetworkOffline = useOffline();
-    const isOffline = !profile?.is_available || isNetworkOffline;
-
-    useEffect(() => {
-        if (!isNetworkOffline) {
-            refetchStats();
-            refetchPending();
-            refetchPool();
-        }
-    }, [isNetworkOffline]);
+    const toggleSelectJob = (id: number) => {
+        setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    };
 
     return (
-        <div className="pb-40 -mx-4 md:-mx-0 font-sans">
-            {/* ── KYC Status Banners (only shown when relevant) ── */}
-
-            {/* 1. Not yet submitted — prompt rider to upload docs */}
-            {kycStatus === 'not_submitted' && (
-                <div className="px-4 mb-6">
-                    <div className="bg-blue-50 border border-blue-100 rounded-[2rem] p-6 flex items-start gap-4 shadow-sm">
-                        <div className="w-14 h-14 bg-blue-600 rounded-2xl flex items-center justify-center text-white shrink-0 shadow-lg shadow-blue-200">
-                            <FileText size={28} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <h3 className="text-base font-black text-blue-950 uppercase tracking-tight">Complete Your KYC</h3>
-                            <p className="text-blue-700 text-xs font-bold leading-relaxed mb-4">Upload your National ID and driving licence to unlock payments and full access.</p>
-                            <Link
-                                href="/delivery/kyc"
-                                className="inline-flex items-center gap-2 h-10 px-5 bg-blue-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest active:scale-95 transition-all shadow-md"
-                            >
-                                <Upload size={14} /> Upload Documents
-                            </Link>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* 2. Submitted — under admin review */}
-            {kycStatus === 'pending' && (
-                <div className="px-4 mb-6">
-                    <div className="bg-amber-50 border border-amber-100 rounded-[2rem] p-6 flex items-center gap-4 shadow-sm">
-                        <div className="w-14 h-14 bg-amber-500 rounded-2xl flex items-center justify-center text-white shrink-0 shadow-lg shadow-amber-200">
-                            <Clock size={28} />
-                        </div>
-                        <div>
-                            <h3 className="text-base font-black text-amber-950 uppercase tracking-tight">Documents Under Review</h3>
-                            <p className="text-amber-700 text-xs font-bold leading-relaxed">Your KYC documents are being reviewed by county administrators. You can explore orders but cannot accept payments yet.</p>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* 3. Rejected — prompt resubmission */}
-            {kycStatus === 'rejected' && (
-                <div className="px-4 mb-6">
-                    <div className="bg-red-50 border border-red-100 rounded-[2rem] p-6 flex items-start gap-4 shadow-sm">
-                        <div className="w-14 h-14 bg-red-500 rounded-2xl flex items-center justify-center text-white shrink-0 shadow-lg shadow-red-200">
-                            <XCircle size={28} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <h3 className="text-base font-black text-red-950 uppercase tracking-tight">KYC Not Approved</h3>
-                            <p className="text-red-700 text-xs font-bold leading-relaxed mb-4">Your documents were not approved. Please re-upload with the correct documents.</p>
-                            <Link
-                                href="/delivery/kyc"
-                                className="inline-flex items-center gap-2 h-10 px-5 bg-red-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest active:scale-95 transition-all shadow-md"
-                            >
-                                <Upload size={14} /> Re-submit Documents
-                            </Link>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Quick Status and Wallet Card */}
-            <div className="px-4 mb-8">
-                <div className="bg-white rounded-[2.5rem] p-8 border border-gray-100 shadow-sm flex flex-col gap-6">
-                    {/* Rider Profile Summary */}
-                    <div className="flex items-center gap-4">
-                        <div className="w-14 h-14 bg-brand-50 text-brand-700 rounded-2xl flex items-center justify-center font-black shadow-inner relative overflow-hidden shrink-0 border border-brand-100">
-                            {user?.avatar_url ? (
-                                <img src={user.avatar_url} alt={user.name || ''} className="w-full h-full object-cover" />
-                            ) : (
-                                <User size={20} className="text-brand-600" />
-                            )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                                <h2 className="text-base font-black text-green-950 uppercase tracking-tight truncate leading-none">{user?.name || 'Rider Terminal'}</h2>
-                                {kycStatus === 'verified' && (
-                                    <span className="inline-flex items-center gap-1 bg-brand-50 text-brand-700 border border-brand-100 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shrink-0">
-                                        <ShieldCheck size={10} className="text-brand-600" /> Verified
+        <div className="min-h-screen bg-[#FAFAF8] pb-24">
+            <div className="max-w-3xl mx-auto px-4 py-5 space-y-5">
+                {/* Rider Header + Flexible Online/Offline */}
+                <div className="bg-green-950 text-white rounded-3xl p-5 space-y-4 shadow-lg">
+                    <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-black uppercase tracking-widest bg-white/15 px-2.5 py-1 rounded-lg">
+                                    {profile?.vehicle_type || 'rider'} • {stats?.range_km ?? 5} km range
+                                </span>
+                                {stats?.is_new_rider && (
+                                    <span className="text-[10px] font-black uppercase tracking-widest bg-amber-400 text-green-950 px-2 py-1 rounded-lg">
+                                        Cap KSh {stats?.new_rider_value_limit}
                                     </span>
                                 )}
                             </div>
-                            <p className="text-[10px] text-text-muted font-bold mt-1 uppercase tracking-widest">
-                                {profile?.vehicle_type || 'Bicycle'} • {profile?.vehicle_registration || 'No Plates'}
+                            <h1 className="text-xl font-black tracking-tight">Rider Deck</h1>
+                            <p className="text-xs text-white/75">
+                                Flexible riding — go online or offline anytime. 100% of fee goes to you.
                             </p>
                         </div>
-                    </div>
 
-                    <div className="h-[1px] bg-gray-100" />
-
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                            <div className={cn(
-                                "w-3 h-3 rounded-full animate-pulse",
-                                isNetworkOffline
-                                    ? "bg-amber-500"
-                                    : profile?.is_available
-                                        ? "bg-green-500"
-                                        : "bg-gray-400"
-                            )} />
-                            <span className="text-xs font-black uppercase tracking-widest text-green-950">
-                                {isNetworkOffline
-                                    ? "No Connection"
-                                    : profile?.is_available
-                                        ? "Online & Ready"
-                                        : "Offline"}
-                            </span>
-                        </div>
                         <button
-                            onClick={() => !isNetworkOffline && toggleMutation.mutate()}
-                            disabled={toggleMutation.isPending || isNetworkOffline}
-                            className={cn(
-                                "h-14 px-6 rounded-2xl font-black text-xs uppercase tracking-widest transition-all active:scale-95 flex items-center gap-2.5",
-                                isNetworkOffline
-                                    ? "bg-gray-100 text-gray-400 cursor-not-allowed border border-gray-200"
-                                    : profile?.is_available
-                                        ? "bg-rose-50 text-rose-600 border border-rose-100"
-                                        : "bg-brand-600 text-white shadow-xl shadow-brand-600/20"
-                            )}
+                            type="button"
+                            onClick={() => toggleAvailMutation.mutate()}
+                            disabled={toggleAvailMutation.isPending}
+                            className={`min-h-[48px] px-4 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 shrink-0 transition-all ${
+                                profile?.is_available
+                                    ? 'bg-emerald-500 text-white shadow-md'
+                                    : 'bg-white/15 text-white border border-white/25'
+                            }`}
                         >
                             <Power size={16} />
-                            {isNetworkOffline
-                                ? "Offline"
-                                : profile?.is_available
-                                    ? "Go Offline"
-                                    : "Go Online"}
+                            {profile?.is_available ? 'Online' : 'Offline'}
                         </button>
                     </div>
 
-                    <div className="h-[1px] bg-gray-100" />
-
-                    <div className="grid grid-cols-3 gap-3">
-                        <div>
-                            <span className="text-[9px] font-black text-text-muted uppercase tracking-widest block mb-1">Balance</span>
-                            <span className="text-lg font-black text-green-950">KES {Number(profile?.earnings_balance || 0).toLocaleString()}</span>
-                            <span className="text-[8px] font-bold text-brand-600 block mt-0.5 tracking-widest uppercase">Wallet</span>
+                    {/* Load meter + KYC link */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10 text-xs">
+                        <div className="flex items-center gap-2">
+                            <Package size={15} className="text-amber-400" />
+                            <span className="font-bold">
+                                Load: {activeOrders.length} / {stats?.load_limit ?? 5} orders
+                            </span>
                         </div>
-                        <div className="border-l border-gray-100 pl-3">
-                            <span className="text-[9px] font-black text-text-muted uppercase tracking-widest block mb-1">Today</span>
-                            <span className="text-lg font-black text-green-950">KES {Number(stats?.today_earnings || 0).toLocaleString()}</span>
-                            <span className="text-[8px] font-bold text-amber-500 block mt-0.5 tracking-widest uppercase">Earned</span>
-                        </div>
-                        <div className="text-right border-l border-gray-100 pl-3">
-                            <span className="text-[9px] font-black text-text-muted uppercase tracking-widest block mb-1">Completed</span>
-                            <span className="text-lg font-black text-green-950">{stats?.completed_deliveries || 0}</span>
-                            <span className="text-[8px] font-bold text-gray-400 block mt-0.5 tracking-widest uppercase">Jobs Done</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* ── 3-Column Dashboard Layout (Desktop: Side-by-Side, Mobile: Stacked) ── */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 px-4">
-
-                {/* Column 1: Active Shipments */}
-                <div className="space-y-4">
-                    <div className="flex items-center justify-between px-2">
-                        <h3 className="text-xs font-black text-green-950 uppercase tracking-[0.15em]">Active Shipments</h3>
-                        <span className="text-[9px] font-black px-2.5 py-1 rounded-full bg-brand-50 text-brand-700 border border-brand-100 uppercase tracking-widest animate-pulse">
-                            Active ({stats?.active_deliveries || 0})
-                        </span>
-                    </div>
-
-                    {!stats?.active_orders || stats.active_orders.length === 0 ? (
-                        <div className="py-12 text-center bg-gray-50/50 rounded-[2.5rem] border border-dashed border-gray-100 p-6">
-                            <Package className="mx-auto text-gray-300 mb-3" size={40} />
-                            <p className="text-xs font-black text-text-muted uppercase tracking-widest leading-relaxed">
-                                No active deliveries.<br />Go to the Pool to accept jobs!
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="space-y-6">
-                            {stats.active_orders.map((res: any) => {
-                                if (!res) return null;
-                                const isAssigned = res.delivery_status === 'assigned';
-                                const isPickedUp = res.delivery_status === 'picked_up';
-                                const isArrived = res.delivery_status === 'in_transit';
-
-                                return (
-                                    <div key={res.id} className="bg-white rounded-[2.5rem] border border-gray-100 shadow-brand-md overflow-hidden p-6 space-y-6">
-                                        {/* Status Header */}
-                                        <div className="flex items-start justify-between">
-                                            <div>
-                                                <span className={cn(
-                                                    "text-[8px] font-black px-2 py-0.5 rounded-full border uppercase tracking-widest",
-                                                    isAssigned ? "bg-amber-50 text-amber-700 border-amber-100" :
-                                                        isPickedUp ? "bg-blue-50 text-blue-700 border-blue-100" :
-                                                            "bg-brand-50 text-brand-700 border-brand-100"
-                                                )}>
-                                                    {isAssigned ? 'Stall Pickup Required' :
-                                                        isPickedUp ? 'In Transit to Resident' : 'Arrived / Verification'}
-                                                </span>
-                                                <h4 className="text-base font-black text-green-950 uppercase tracking-tight mt-2">{res.product?.name || 'Produce'}</h4>
-                                                <div className="flex flex-col gap-1 mt-1.5">
-                                                    <div className="flex items-center gap-1 text-[10px] text-brand-700 font-bold uppercase tracking-wider">
-                                                        <MapPin size={12} className="text-brand-500 shrink-0" />
-                                                        <span>{res.delivery_mtaa || 'Local Area'}</span>
-                                                    </div>
-                                                    <div className="flex items-center gap-1 text-[10px] text-text-secondary">
-                                                        <span className="pl-4 truncate max-w-[180px]">{res.delivery_address}</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div className="text-right shrink-0">
-                                                <span className="text-[9px] font-black text-brand-600 block uppercase tracking-widest">Payout</span>
-                                                <span className="text-base font-black text-green-950">KES {Number(res.rider_fee > 0 ? res.rider_fee : (res.delivery_fee * 0.8) || 0).toLocaleString()}</span>
-                                            </div>
-                                        </div>
-
-                                        {res.delivery_image_url && (
-                                            <div className="w-full h-32 rounded-2xl overflow-hidden border border-gray-100 relative">
-                                                <img src={res.delivery_image_url} alt="Delivery Location" className="w-full h-full object-cover" />
-                                                <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent pointer-events-none flex items-end p-3">
-                                                    <span className="text-white text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5">
-                                                        <MapPin size={12} /> Resident&apos;s Gate/Door
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        )}
-
-                                        {/* Navigation Button */}
-                                        {res.delivery_latitude && res.delivery_longitude && (
-                                            <a
-                                                href={`https://www.google.com/maps/dir/?api=1&destination=${res.delivery_latitude},${res.delivery_longitude}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="flex items-center justify-center gap-2 h-12 w-full bg-blue-50 text-blue-600 rounded-2xl text-[10px] font-black uppercase tracking-widest border border-blue-100 hover:bg-blue-100 transition-colors"
-                                            >
-                                                <Navigation size={14} /> Navigate to Drop-off
-                                            </a>
-                                        )}
-
-                                        {/* Dynamic Progress Stepper */}
-                                        <div className="bg-gray-50/50 p-4 rounded-3xl border border-gray-100/50 space-y-3">
-                                            <div className="flex items-center justify-between text-[9px] font-black text-text-muted uppercase tracking-widest pb-1 border-b border-gray-100/40">
-                                                <span>Job Progress</span>
-                                                <span className="text-brand-600 font-bold">
-                                                    {isAssigned ? 'Stage 1/3' : isPickedUp ? 'Stage 2/3' : 'Stage 3/3'}
-                                                </span>
-                                            </div>
-
-                                            <div className="grid grid-cols-3 gap-2 relative pt-2">
-                                                <div className="text-center space-y-1.5">
-                                                    <div className={cn(
-                                                        "h-2 rounded-full transition-all duration-300",
-                                                        isAssigned || isPickedUp || isArrived ? "bg-amber-500" : "bg-neutral-200"
-                                                    )} />
-                                                    <p className={cn(
-                                                        "text-[9px] font-black uppercase tracking-wider",
-                                                        isAssigned ? "text-amber-600" : "text-text-muted"
-                                                    )}>1. Pickup</p>
-                                                </div>
-
-                                                <div className="text-center space-y-1.5">
-                                                    <div className={cn(
-                                                        "h-2 rounded-full transition-all duration-300",
-                                                        isPickedUp || isArrived ? "bg-blue-500" : "bg-neutral-200"
-                                                    )} />
-                                                    <p className={cn(
-                                                        "text-[9px] font-black uppercase tracking-wider",
-                                                        isPickedUp ? "text-blue-600" : "text-text-muted"
-                                                    )}>2. Transit</p>
-                                                </div>
-
-                                                <div className="text-center space-y-1.5">
-                                                    <div className={cn(
-                                                        "h-2 rounded-full transition-all duration-300",
-                                                        isArrived ? "bg-brand-500 animate-pulse" : "bg-neutral-200"
-                                                    )} />
-                                                    <p className={cn(
-                                                        "text-[9px] font-black uppercase tracking-wider",
-                                                        isArrived ? "text-brand-600" : "text-text-muted"
-                                                    )}>3. Arrived</p>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {/* Stepper Actions */}
-                                        <div className="flex flex-col gap-3">
-                                            {isAssigned ? (
-                                                <button
-                                                    onClick={() => handlePickup(res.id)}
-                                                    disabled={processingId === res.id}
-                                                    className="w-full h-14 bg-gray-950 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-md shadow-gray-950/20"
-                                                >
-                                                    {processingId === res.id ? (
-                                                        <Loader2 size={16} className="animate-spin text-brand-400" />
-                                                    ) : (
-                                                        <Package size={16} className="text-brand-400" />
-                                                    )}
-                                                    Confirm Stall Pickup
-                                                </button>
-                                            ) : (
-                                                <div className="space-y-4">
-                                                    <button
-                                                        onClick={() => handleArrival(res.id)}
-                                                        disabled={processingId === res.id}
-                                                        className="w-full h-14 bg-brand-50 text-brand-600 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 border border-brand-100 active:scale-95 transition-all"
-                                                    >
-                                                        {processingId === res.id ? (
-                                                            <Loader2 size={16} className="animate-spin" />
-                                                        ) : (
-                                                            <Navigation size={16} />
-                                                        )}
-                                                        Send Arrival Alert (SMS)
-                                                    </button>
-                                                    <div className="flex gap-2">
-                                                        <input
-                                                            type="text"
-                                                            placeholder="CODE"
-                                                            value={otpInputs[res.id] || ''}
-                                                            onChange={(e) => setOtpInputs({ ...otpInputs, [res.id]: e.target.value })}
-                                                            className="flex-1 h-14 min-w-0 px-2 bg-gray-50 border border-gray-100 rounded-2xl text-center text-xs font-black uppercase tracking-widest text-green-950 placeholder:text-neutral-300"
-                                                        />
-                                                        <button
-                                                            onClick={() => handleComplete(res.id)}
-                                                            disabled={completingId === res.id}
-                                                            className="h-14 px-4 bg-brand-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-md shrink-0"
-                                                        >
-                                                            {completingId === res.id ? (
-                                                                <Loader2 size={16} className="animate-spin" />
-                                                            ) : (
-                                                                <CheckCircle size={16} />
-                                                            )}
-                                                            Complete
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            )}
-
-                                            <div className="flex gap-2 mt-2">
-                                                <a
-                                                    href={`tel:${res.resident?.phone}`}
-                                                    className="flex-1 h-12 bg-white border border-gray-100 rounded-xl flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest text-text-muted active:text-green-950 active:scale-95 transition-all shadow-sm"
-                                                >
-                                                    <Phone size={14} className="text-brand-500" /> Call Resident
-                                                </a>
-                                                <a
-                                                    href={`tel:${res.trader?.mpesa_number || res.trader?.phone}`}
-                                                    className="flex-1 h-12 bg-white border border-gray-100 rounded-xl flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest text-text-muted active:text-green-950 active:scale-95 transition-all shadow-sm"
-                                                >
-                                                    <Store size={14} className="text-brand-500" /> Call Trader
-                                                </a>
-                                            </div>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
-                </div>
-
-                {/* Column 2: Shipments Available */}
-                <div className="space-y-4">
-                    <div className="flex items-center justify-between px-2">
-                        <div>
-                            <h3 className="text-xs font-black text-green-950 uppercase tracking-[0.15em]">
-                                Shipments Available
-                                {pendingShipments.length > 0 && (
-                                    <span className="ml-2 text-[8px] font-black px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-100">
-                                        {pendingShipments.length}
-                                    </span>
-                                )}
-                            </h3>
-                            <p className="text-[10px] text-text-muted font-bold mt-0.5">
-                                {isOffline ? 'Go Online to accept jobs' : 'Live matching pool — tap to accept'}
-                            </p>
-                        </div>
-                        <button
-                            onClick={() => { refetchPending(); refetchPool(); }}
-                            className="w-10 h-10 bg-white border border-gray-100 rounded-xl flex items-center justify-center text-text-muted active:text-green-950 active:scale-95 transition-all shadow-sm"
+                        <Link
+                            href="/delivery/kyc"
+                            className="min-h-[38px] px-3 bg-white/10 hover:bg-white/20 rounded-xl font-bold flex items-center gap-1.5 text-[11px]"
                         >
-                            <RefreshCw size={14} />
-                        </button>
+                            <ShieldCheck size={14} />
+                            {profile?.verification_status === 'verified' ? 'KYC Verified' : 'Complete KYC'}
+                        </Link>
                     </div>
+                </div>
 
-                    {pendingLoading ? (
-                        [1, 2, 3].map(i => <div key={i} className="h-36 bg-gray-50 rounded-[2.5rem] animate-pulse mb-4" />)
-                    ) : pendingShipments.length === 0 ? (
-                        <div className="py-20 text-center bg-gray-50/50 rounded-[3rem] border border-dashed border-gray-100 p-6">
-                            <Search className="mx-auto text-gray-300 mb-4" size={48} />
-                            <p className="text-xs font-black text-text-muted uppercase tracking-widest leading-relaxed">
-                                No shipments awaiting delivery.<br />Check back shortly!
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="space-y-4">
-                            {pendingShipments.map((order: any) => (
-                                <div key={order.id} className={cn(
-                                    "bg-white rounded-[2.5rem] border shadow-brand-sm p-6 space-y-4 transition-all duration-300",
-                                    !profile?.is_available ? "border-gray-100 opacity-80" : "border-gray-50 hover:border-brand-200"
-                                )}>
-                                    <div className="flex items-start gap-4">
-                                        {order.product?.image_url ? (
-                                            <img
-                                                src={order.product.image_url}
-                                                alt={order.product.name}
-                                                className="w-16 h-16 rounded-2xl object-cover shrink-0 bg-gray-100"
-                                            />
-                                        ) : (
-                                            <div className="w-16 h-16 bg-brand-50 rounded-2xl flex items-center justify-center shrink-0">
-                                                <Package size={24} className="text-brand-500" />
-                                            </div>
-                                        )}
-                                        <div className="flex-1 min-w-0">
-                                            <div className="flex items-center gap-2 mb-1">
-                                                <span className="text-[8px] font-black px-1.5 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-100 uppercase tracking-widest">
-                                                    #{order.reservation_code}
-                                                </span>
-                                                {order.quantity && (
-                                                    <span className="text-[8px] font-black text-text-muted uppercase tracking-widest">
-                                                        Qty: {order.quantity} {order.product?.unit}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <h4 className="text-sm font-black text-green-950 uppercase tracking-tight truncate">
-                                                {order.product?.name || 'Produce'}
-                                            </h4>
-                                            <div className="flex items-center gap-1 mt-0.5">
-                                                <Store size={10} className="text-brand-500 shrink-0" />
-                                                <p className="text-[10px] font-bold text-text-secondary truncate">
-                                                    {order.trader?.business_name || 'Trader'}
-                                                    {order.trader?.market?.name ? ` · ${order.trader.market.name}` : ''}
-                                                </p>
-                                            </div>
-                                            {order.delivery_address && (
-                                                <div className="flex items-center gap-1 mt-0.5">
-                                                    <MapPin size={10} className="text-rose-400 shrink-0" />
-                                                    <p className="text-[10px] font-bold text-text-muted truncate">{order.delivery_address}</p>
-                                                </div>
-                                            )}
-                                        </div>
-                                        <div className="text-right shrink-0">
-                                            <span className="text-[8px] font-black text-brand-600 block uppercase tracking-widest mb-0.5">Payout</span>
-                                            <span className="text-base font-black text-green-950">KES {Number(order.rider_fee > 0 ? order.rider_fee : (order.delivery_fee * 0.8) || 0).toLocaleString()}</span>
+                {/* Mobile-friendly Tabs (48px tap targets) */}
+                <div className="grid grid-cols-3 gap-2 bg-white p-1.5 rounded-2xl border border-gray-200">
+                    {([
+                        { key: 'board', label: `Jobs (${(boardRes?.data || []).length})`, icon: Truck },
+                        { key: 'active', label: `My Jobs (${activeOrders.length})`, icon: Route },
+                        { key: 'earnings', label: 'Earnings', icon: Wallet },
+                    ] as const).map((t) => {
+                        const Icon = t.icon;
+                        const active = tab === t.key;
+                        return (
+                            <button
+                                key={t.key}
+                                type="button"
+                                onClick={() => setTab(t.key)}
+                                className={`min-h-[48px] rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
+                                    active ? 'bg-brand-600 text-white shadow-sm' : 'text-text-secondary'
+                                }`}
+                            >
+                                <Icon size={15} />
+                                {t.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {/* TAB 1: JOB BOARD */}
+                {tab === 'board' && (
+                    <div className="space-y-4">
+                        {/* "I'm heading to..." Route Matcher */}
+                        <div className="bg-white rounded-3xl border border-gray-200 p-4 space-y-3">
+                            <button
+                                type="button"
+                                onClick={() => setShowHeadingTo((v) => !v)}
+                                className="w-full min-h-[44px] flex items-center justify-between text-left"
+                            >
+                                <div className="flex items-center gap-2.5">
+                                    <Navigation size={18} className="text-brand-600" />
+                                    <div>
+                                        <p className="text-sm font-black text-green-950">I&apos;m heading to...</p>
+                                        <p className="text-[11px] text-text-secondary">Find Na Rider orders adding ~{detourLimitKm} km detour or less</p>
+                                    </div>
+                                </div>
+                                <span className="text-xs font-bold text-brand-700">{showHeadingTo ? 'Hide' : 'Open'}</span>
+                            </button>
+
+                            {showHeadingTo && (
+                                <div className="space-y-3 pt-2 border-t border-gray-100">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-[10px] font-black uppercase text-text-muted">Current Position</span>
+                                        <button
+                                            type="button"
+                                            onClick={captureMyGps}
+                                            className="min-h-[38px] px-3 bg-brand-50 text-brand-700 rounded-xl text-[11px] font-bold"
+                                        >
+                                            Use My GPS
+                                        </button>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <input
+                                            value={curLat}
+                                            onChange={(e) => setCurLat(e.target.value)}
+                                            placeholder="Current Lat"
+                                            className="h-12 px-3 bg-neutral-50 border border-gray-200 rounded-xl font-mono text-xs"
+                                        />
+                                        <input
+                                            value={curLng}
+                                            onChange={(e) => setCurLng(e.target.value)}
+                                            placeholder="Current Lng"
+                                            className="h-12 px-3 bg-neutral-50 border border-gray-200 rounded-xl font-mono text-xs"
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <span className="text-[10px] font-black uppercase text-text-muted">Destination Preset</span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {DEST_PRESETS.map((p) => (
+                                                <button
+                                                    key={p.label}
+                                                    type="button"
+                                                    onClick={() => { setDestLat(String(p.lat)); setDestLng(String(p.lng)); }}
+                                                    className="min-h-[36px] px-2.5 bg-neutral-100 rounded-lg text-[11px] font-bold text-green-950"
+                                                >
+                                                    {p.label}
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
 
-                                    <button
-                                        onClick={() => profile?.is_available && handleAccept(order.id)}
-                                        disabled={processingId === order.id || !profile?.is_available}
-                                        className={cn(
-                                            "w-full h-14 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all",
-                                            !profile?.is_available
-                                                ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                                                : "bg-gray-950 text-white active:scale-95 shadow-md shadow-gray-950/20"
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <input
+                                            value={destLat}
+                                            onChange={(e) => setDestLat(e.target.value)}
+                                            placeholder="Dest Lat"
+                                            className="h-12 px-3 bg-neutral-50 border border-gray-200 rounded-xl font-mono text-xs"
+                                        />
+                                        <input
+                                            value={destLng}
+                                            onChange={(e) => setDestLng(e.target.value)}
+                                            placeholder="Dest Lng"
+                                            className="h-12 px-3 bg-neutral-50 border border-gray-200 rounded-xl font-mono text-xs"
+                                        />
+                                    </div>
+
+                                    <div className="flex gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => headingToMutation.mutate()}
+                                            disabled={headingToMutation.isPending}
+                                            className="flex-1 min-h-[48px] bg-brand-600 text-white rounded-xl text-xs font-black uppercase tracking-wider"
+                                        >
+                                            {headingToMutation.isPending ? 'Searching...' : 'Match Jobs on Route'}
+                                        </button>
+                                        {headingMatches !== null && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setHeadingMatches(null)}
+                                                className="min-h-[48px] px-4 bg-neutral-100 text-text-secondary rounded-xl text-xs font-bold"
+                                            >
+                                                Clear
+                                            </button>
                                         )}
-                                    >
-                                        {processingId === order.id ? (
-                                            <Loader2 size={16} className="animate-spin text-brand-400" />
-                                        ) : !profile?.is_available ? (
-                                            <Power size={16} />
-                                        ) : (
-                                            <CheckCircle2 size={16} className="text-brand-400" />
-                                        )}
-                                        {!profile?.is_available ? 'Go Online to Accept' : 'Accept Delivery'}
-                                    </button>
+                                    </div>
                                 </div>
-                            ))}
+                            )}
                         </div>
-                    )}
-                </div>
 
-                {/* Column 3: Delivery History */}
-                <div className="space-y-4">
-                    <div className="flex items-center justify-between px-2">
-                        <div>
-                            <h3 className="text-xs font-black text-green-950 uppercase tracking-[0.15em]">Delivery History</h3>
-                            <p className="text-[10px] text-text-muted font-bold mt-0.5">Recently completed jobs</p>
-                        </div>
-                        <History size={16} className="text-text-muted" />
-                    </div>
+                        <p className="text-[11px] text-text-secondary px-1">
+                            Privacy: Before accepting, only the general area and fee are shown. Exact location and customer phone unlock after acceptance.
+                        </p>
 
-                    {!stats?.recent_transactions || stats.recent_transactions.length === 0 ? (
-                        <div className="py-8 text-center bg-gray-50/50 rounded-[2.5rem] border border-dashed border-gray-100 p-6">
-                            <ShoppingBag className="mx-auto text-gray-300 mb-2" size={32} />
-                            <p className="text-[10px] font-black text-text-muted uppercase tracking-widest leading-relaxed">
-                                No completed jobs yet.<br />Accept an assignment to get started!
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="space-y-3">
-                            {stats.recent_transactions.slice(0, 5).map((tx: any) => (
-                                <div key={tx.id} className="bg-white rounded-3xl border border-gray-100 shadow-brand-xs p-4 flex items-center justify-between gap-4">
-                                    <div className="flex items-center gap-3 min-w-0">
-                                        <div className="w-10 h-10 bg-green-50 rounded-xl flex items-center justify-center text-brand-600 shrink-0">
-                                            <CheckCircle2 size={18} />
+                        {boardLoading ? (
+                            <div className="py-12 flex justify-center"><Loader2 className="animate-spin text-brand-600" /></div>
+                        ) : jobs.length === 0 ? (
+                            <div className="bg-white rounded-3xl border border-dashed border-gray-200 p-10 text-center space-y-2">
+                                <Bike className="mx-auto text-gray-300" size={40} />
+                                <p className="text-sm font-black text-green-950">No jobs on the board right now</p>
+                                <p className="text-xs text-text-secondary">Paid orders appear here as soon as traders mark them ready.</p>
+                            </div>
+                        ) : (
+                            <div className="space-y-3">
+                                {jobs.map((job) => {
+                                    const checked = selectedIds.includes(job.id);
+                                    const isSasa = job.delivery_mode === 'sasa';
+                                    return (
+                                        <div key={job.id} className={`bg-white rounded-3xl border-2 p-4 space-y-3 ${checked ? 'border-brand-600' : 'border-gray-100'}`}>
+                                            <div className="flex items-start justify-between gap-3">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleSelectJob(job.id)}
+                                                    className="min-h-[44px] flex items-start gap-2.5 text-left flex-1"
+                                                >
+                                                    {checked ? (
+                                                        <CheckSquare size={22} className="text-brand-600 shrink-0 mt-0.5" />
+                                                    ) : (
+                                                        <Square size={22} className="text-gray-300 shrink-0 mt-0.5" />
+                                                    )}
+                                                    <div>
+                                                        <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
+                                                                isSasa ? 'bg-amber-100 text-amber-900' : 'bg-brand-50 text-brand-800'
+                                                            }`}>
+                                                                {isSasa ? '⚡ Niletee Sasa (Alone)' : 'Na Rider'}
+                                                            </span>
+                                                            {job.detour_km !== undefined && (
+                                                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-800">
+                                                                    +{job.detour_km} km detour
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <p className="text-sm font-black text-green-950">
+                                                            {job.market?.name || 'Market'} → {job.delivery_mtaa}
+                                                        </p>
+                                                        <p className="text-xs text-text-secondary mt-0.5">
+                                                            {job.delivery_distance_km !== null ? `${job.delivery_distance_km} km • ` : ''}
+                                                            Goods value KSh {Number(job.goods_value || 0).toFixed(0)}
+                                                        </p>
+                                                    </div>
+                                                </button>
+                                                <div className="text-right shrink-0">
+                                                    <p className="text-lg font-black font-mono text-brand-700">KSh {Number(job.delivery_fee).toFixed(0)}</p>
+                                                    <p className="text-[10px] text-text-muted font-bold">100% yours</p>
+                                                </div>
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                disabled={acceptSingleMutation.isPending}
+                                                onClick={() => acceptSingleMutation.mutate(job.id)}
+                                                className="w-full min-h-[48px] bg-green-950 text-white rounded-2xl text-xs font-black uppercase tracking-wider active:scale-[0.98]"
+                                            >
+                                                Accept Job
+                                            </button>
                                         </div>
-                                        <div className="min-w-0">
-                                            <h4 className="text-xs font-black text-green-950 truncate uppercase tracking-tight">
-                                                {tx.reservation?.product?.name || 'Produce Delivery'}
-                                            </h4>
-                                            <p className="text-[9px] font-bold text-text-muted mt-0.5">
-                                                {new Date(tx.created_at).toLocaleDateString()} at {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        {selectedIds.length > 0 && (
+                            <div className="sticky bottom-4 z-20">
+                                <button
+                                    type="button"
+                                    disabled={acceptBatchMutation.isPending}
+                                    onClick={() => acceptBatchMutation.mutate(selectedIds)}
+                                    className="w-full min-h-[54px] bg-brand-600 text-white rounded-2xl shadow-xl text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2"
+                                >
+                                    <CheckCircle2 size={18} />
+                                    Accept Selected ({selectedIds.length})
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* TAB 2: MY JOBS (Collect before Drop + Delivery Code) */}
+                {tab === 'active' && (
+                    <div className="space-y-4">
+                        {suggestedStops.length > 1 && (
+                            <div className="bg-blue-50 border border-blue-200 rounded-3xl p-4 space-y-2.5">
+                                <h3 className="text-xs font-black uppercase tracking-wider text-blue-950 flex items-center gap-2">
+                                    <Route size={15} />
+                                    Suggested Stop Order (Collect Before Drop)
+                                </h3>
+                                <div className="space-y-1.5">
+                                    {suggestedStops.map((stop) => (
+                                        <div key={`${stop.type}-${stop.order_id}`} className="flex items-center gap-2.5 text-xs bg-white rounded-xl p-2.5 border border-blue-100">
+                                            <span className="w-6 h-6 rounded-full bg-blue-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                                                {stop.sequence}
+                                            </span>
+                                            <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${
+                                                stop.type === 'collect' ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'
+                                            }`}>
+                                                {stop.type}
+                                            </span>
+                                            <span className="font-bold text-green-950 truncate">{stop.label}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {statsLoading ? (
+                            <div className="py-12 flex justify-center"><Loader2 className="animate-spin text-brand-600" /></div>
+                        ) : activeOrders.length === 0 ? (
+                            <div className="bg-white rounded-3xl border border-dashed border-gray-200 p-10 text-center space-y-2">
+                                <Clock className="mx-auto text-gray-300" size={40} />
+                                <p className="text-sm font-black text-green-950">No active deliveries</p>
+                                <p className="text-xs text-text-secondary">Pick a job from the Job Board to start earning.</p>
+                            </div>
+                        ) : (
+                            activeOrders.map((order) => (
+                                <div key={order.id} className="bg-white rounded-3xl border border-gray-200 p-4 space-y-3">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div>
+                                            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-brand-50 text-brand-800">
+                                                {order.delivery_mode === 'sasa' ? '⚡ Niletee Sasa' : 'Na Rider'} • {order.delivery_status}
+                                            </span>
+                                            <h3 className="text-sm font-black text-green-950 mt-1">
+                                                {order.product?.name} (x{order.quantity})
+                                            </h3>
+                                            <p className="text-xs text-text-secondary">
+                                                Pickup: {order.trader?.business_name} ({order.trader?.market?.name || 'Market'})
                                             </p>
                                         </div>
+                                        <span className="font-mono font-black text-brand-700 text-base">KSh {Number(order.delivery_fee).toFixed(0)}</span>
                                     </div>
-                                    <div className="text-right shrink-0">
-                                        <span className="text-xs font-black text-brand-600">+KES {Number(tx.amount).toLocaleString()}</span>
-                                        <p className="text-[8px] font-black text-neutral-400 uppercase tracking-widest mt-0.5">Wallet Credit</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
 
+                                    {/* Exact location & phone unlocked after acceptance */}
+                                    <div className="bg-neutral-50 rounded-2xl p-3 space-y-1.5 text-xs">
+                                        <p className="flex items-start gap-2 font-bold text-green-950">
+                                            <MapPin size={15} className="text-brand-600 shrink-0 mt-0.5" />
+                                            <span>{order.delivery_address || order.delivery_mtaa}{order.delivery_landmark ? ` (${order.delivery_landmark})` : ''}</span>
+                                        </p>
+                                        {order.resident?.phone && (
+                                            <a href={`tel:${order.resident.phone}`} className="flex items-center gap-2 text-brand-700 font-bold">
+                                                <Phone size={14} /> {order.resident.name} • {order.resident.phone}
+                                            </a>
+                                        )}
+                                        {order.delivery_latitude && order.delivery_longitude && (
+                                            <a
+                                                href={`https://www.google.com/maps/search/?api=1&query=${order.delivery_latitude},${order.delivery_longitude}`}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 underline"
+                                            >
+                                                Open Pin in Maps <ArrowRight size={12} />
+                                            </a>
+                                        )}
+                                    </div>
+
+                                    {order.delivery_status === 'assigned' && (
+                                        <div className="space-y-1.5">
+                                            <button
+                                                type="button"
+                                                disabled={pickupMutation.isPending}
+                                                onClick={() => pickupMutation.mutate(order.id)}
+                                                className="w-full min-h-[48px] bg-amber-500 text-white rounded-2xl text-xs font-black uppercase tracking-wider"
+                                            >
+                                                Mark Collected from Stall
+                                            </button>
+                                            <p className="text-[10px] text-amber-800 text-center">
+                                                Uncollected jobs return to the board after 15 minutes.
+                                            </p>
+                                        </div>
+                                    )}
+
+                                    {order.delivery_status !== 'assigned' && (
+                                        <div className="space-y-2.5 pt-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => arriveMutation.mutate(order.id)}
+                                                className="w-full min-h-[44px] bg-blue-50 text-blue-800 border border-blue-200 rounded-xl text-xs font-black"
+                                            >
+                                                Notify Customer I&apos;ve Arrived
+                                            </button>
+                                            <div className="flex gap-2">
+                                                <input
+                                                    value={deliveryCodes[order.id] || ''}
+                                                    onChange={(e) => setDeliveryCodes((p) => ({ ...p, [order.id]: e.target.value }))}
+                                                    placeholder="Customer delivery code"
+                                                    className="flex-1 h-12 px-3.5 bg-neutral-50 border border-gray-200 rounded-xl font-mono text-sm uppercase font-bold"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    disabled={completeMutation.isPending}
+                                                    onClick={() => completeMutation.mutate({ id: order.id, code: deliveryCodes[order.id] || '' })}
+                                                    className="min-h-[48px] px-4 bg-brand-600 text-white rounded-xl text-xs font-black uppercase"
+                                                >
+                                                    Deliver
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ))
+                        )}
+                    </div>
+                )}
+
+                {/* TAB 3: EARNINGS (100% fee, no commission in demo) */}
+                {tab === 'earnings' && (
+                    <div className="space-y-4">
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="bg-white rounded-3xl border border-gray-200 p-4">
+                                <DollarSign size={18} className="text-brand-600 mb-1" />
+                                <p className="text-2xl font-black font-mono text-green-950">
+                                    KSh {Number(profile?.earnings_balance ?? stats?.total_earnings ?? 0).toLocaleString()}
+                                </p>
+                                <p className="text-[10px] font-black uppercase tracking-wider text-text-muted mt-0.5">Balance (Demo)</p>
+                            </div>
+                            <div className="bg-white rounded-3xl border border-gray-200 p-4">
+                                <Zap size={18} className="text-amber-500 mb-1" />
+                                <p className="text-2xl font-black font-mono text-green-950">
+                                    {stats?.completed_deliveries ?? 0}
+                                </p>
+                                <p className="text-[10px] font-black uppercase tracking-wider text-text-muted mt-0.5">Completed Jobs</p>
+                            </div>
+                        </div>
+
+                        <div className="bg-white rounded-3xl border border-gray-200 p-4 space-y-3">
+                            <h3 className="text-xs font-black uppercase tracking-wider text-green-950">Recent Credits (0% Commission)</h3>
+                            {transactions.length === 0 ? (
+                                <p className="text-xs text-text-secondary py-4 text-center">Complete a delivery with the customer&apos;s code to see earnings here.</p>
+                            ) : (
+                                <div className="space-y-2">
+                                    {transactions.map((tx: any) => (
+                                        <div key={tx.id} className="flex items-center justify-between p-3 bg-neutral-50 rounded-2xl">
+                                            <div>
+                                                <p className="text-xs font-bold text-green-950">Order {tx.reservation?.reservation_code || `#${tx.reservation_id}`}</p>
+                                                <p className="text-[10px] text-text-muted">Full delivery fee credited (no commission)</p>
+                                            </div>
+                                            <span className="font-mono font-black text-emerald-700 text-sm">+KSh {Number(tx.amount).toFixed(0)}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
             </div>
         </div>
     );

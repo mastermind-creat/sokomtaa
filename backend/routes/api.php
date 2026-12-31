@@ -122,7 +122,12 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::post('/{reservation}/review', [\App\Http\Controllers\Resident\ReviewController::class, 'store']);
         Route::get('/{reservation}/pickup-code', [\App\Http\Controllers\Resident\ReservationController::class, 'pickupCode']);
         Route::post('/{reservation}/cancel', [\App\Http\Controllers\Resident\ReservationController::class, 'cancel']);
+        Route::post('/{reservation}/unassigned-action', [\App\Http\Controllers\Resident\ReservationController::class, 'unassignedAction']);
     });
+
+    // ── Delivery Quote & Drop Points (Authenticated) ─────────────────────────
+    Route::post('/delivery/quote', [\App\Http\Controllers\Resident\ReservationController::class, 'quoteDelivery']);
+    Route::get('/delivery/drop-points', [\App\Http\Controllers\Resident\ReservationController::class, 'dropPoints']);
 
     // ── Watchlist (Resident) ─────────────────────────────────────────────────
     Route::prefix('watchlist')->group(function () {
@@ -306,6 +311,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::middleware(['role:delivery'])->prefix('delivery')->group(function () {
             Route::get('/orders', [\App\Http\Controllers\Delivery\DeliveryController::class, 'ordersPool']);
             Route::get('/pending-shipments', [\App\Http\Controllers\Delivery\DeliveryController::class, 'pendingShipments']);
+            Route::post('/heading-to', [\App\Http\Controllers\Delivery\DeliveryController::class, 'headingTo']);
+            Route::post('/orders/accept-batch', [\App\Http\Controllers\Delivery\DeliveryController::class, 'acceptBatch']);
             Route::post('/orders/{reservation}/accept', [\App\Http\Controllers\Delivery\DeliveryController::class, 'acceptOrder']);
             Route::post('/orders/{reservation}/pickup', [\App\Http\Controllers\Delivery\DeliveryController::class, 'pickupOrder']);
             Route::post('/orders/{reservation}/notify-arrival', [\App\Http\Controllers\Delivery\DeliveryController::class, 'notifyArrival']);
@@ -402,6 +409,20 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::get('/delivery-riders', [\App\Http\Controllers\Admin\UserController::class, 'deliveryRiders']);
         Route::patch('/delivery-riders/{profile}/verify', [\App\Http\Controllers\Admin\UserController::class, 'verifyRider']);
         Route::patch('/delivery-riders/{profile}/reject', [\App\Http\Controllers\Admin\UserController::class, 'rejectRider']);
+        Route::patch('/delivery-riders/{profile}/suspend', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'suspendRider']);
+        Route::patch('/delivery-riders/{profile}/unsuspend', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'unsuspendRider']);
+
+        // Delivery Settings (Admin-only)
+        Route::prefix('delivery-settings')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'index']);
+            Route::put('/bands', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'syncBands']);
+            Route::put('/', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'updateSettings']);
+            Route::post('/drop-points', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'storeDropPoint']);
+            Route::put('/drop-points/{dropPoint}', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'updateDropPoint']);
+            Route::delete('/drop-points/{dropPoint}', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'destroyDropPoint']);
+            Route::put('/markets/{market}', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'updateMarketCoordinates']);
+            Route::get('/audit-logs', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'auditLogs']);
+        });
         Route::get('/audit-logs', [\App\Http\Controllers\Admin\AuditLogController::class, 'index']);
 
         // System Maintenance

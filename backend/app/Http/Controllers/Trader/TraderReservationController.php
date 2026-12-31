@@ -106,4 +106,28 @@ class TraderReservationController extends Controller
 
         return $this->success($stats);
     }
+
+    /**
+     * Mark a paid reservation as ready so it appears on the delivery job board.
+     */
+    public function markAsReady(Reservation $reservation): JsonResponse
+    {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+
+        if (!$user->trader || (int) $reservation->trader_id !== (int) $user->trader->id) {
+            return $this->error('Unauthorized to update this reservation.', 'UNAUTHORIZED', 403);
+        }
+
+        if ($reservation->status !== 'paid') {
+            return $this->error('Only paid reservations can be marked ready.', 'INVALID_STATUS', 422);
+        }
+
+        $reservation->update([
+            'status' => 'ready',
+            'ready_at' => now(),
+        ]);
+
+        return $this->success($reservation->fresh(), 'Order marked ready.');
+    }
 }

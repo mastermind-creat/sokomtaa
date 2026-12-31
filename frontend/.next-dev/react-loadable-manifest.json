@@ -1,11 +1,4 @@
 {
-  "app/trader/profile/page.tsx -> @/components/map/StallLocationPickerMap": {
-    "id": "app/trader/profile/page.tsx -> @/components/map/StallLocationPickerMap",
-    "files": [
-      "static/css/_app-pages-browser_components_map_StallLocationPickerMap_tsx.css",
-      "static/chunks/_app-pages-browser_components_map_StallLocationPickerMap_tsx.js"
-    ]
-  },
   "components/shared/BottomNav.tsx -> @/components/resident/CartFlow": {
     "id": "components/shared/BottomNav.tsx -> @/components/resident/CartFlow",
     "files": []
