@@ -11,6 +11,11 @@
       "static/chunks/main-app.js",
       "static/chunks/app/page.js"
     ],
+    "/profile/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/profile/page.js"
+    ],
     "/api/[...path]/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
@@ -26,25 +31,10 @@
       "static/chunks/main-app.js",
       "static/chunks/app/trader/profile/page.js"
     ],
-    "/admin/layout": [
+    "/trader/dashboard/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/admin/layout.js"
-    ],
-    "/admin/markets/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/admin/markets/page.js"
-    ],
-    "/admin/stalls/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/admin/stalls/page.js"
-    ],
-    "/admin/traders/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/admin/traders/page.js"
+      "static/chunks/app/trader/dashboard/page.js"
     ]
   }
 }

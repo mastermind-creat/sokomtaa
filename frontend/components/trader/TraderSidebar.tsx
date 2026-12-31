@@ -197,6 +197,7 @@ export default function TraderSidebar() {
                 <div>
                     <p className="px-3 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] mb-4">{t('sidebar.store_mgmt')}</p>
                     <div className="space-y-1">
+                        <SidebarLink href="/trader/profile" icon={Store} label="Manage Stall" active={getActiveState('/trader/profile')} isNavigating={navigatingPath === '/trader/profile'} onNavigate={() => handleNavigate('/trader/profile')} />
                         <SidebarLink href="/trader/wallet" icon={CreditCard} label={t('sidebar.my_wallet') || 'Wallet Yangu'} active={getActiveState('/trader/wallet')} isNavigating={navigatingPath === '/trader/wallet'} onNavigate={() => handleNavigate('/trader/wallet')} />
                         <SidebarLink href="/trader/analytics" icon={BarChart3} label={t('sidebar.store_analytics')} active={getActiveState('/trader/analytics')} isNavigating={navigatingPath === '/trader/analytics'} onNavigate={() => handleNavigate('/trader/analytics')} />
                         <SidebarLink href="/trader/reviews" icon={MessageSquare} label={t('sidebar.reviews')} active={getActiveState('/trader/reviews')} isNavigating={navigatingPath === '/trader/reviews'} onNavigate={() => handleNavigate('/trader/reviews')} />

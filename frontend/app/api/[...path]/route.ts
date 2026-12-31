@@ -975,6 +975,21 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     Object.assign(user, body);
     return ok(user, 'Profile updated');
   }
+  if (path === '/profile/default-delivery' && method === 'POST') {
+    const user = getAuthUser(req, store) ?? store.users[0];
+    const body = await parseBody(req);
+    if (body.default_delivery_mtaa !== undefined) user.default_delivery_mtaa = String(body.default_delivery_mtaa);
+    if (body.default_delivery_address !== undefined) user.default_delivery_address = String(body.default_delivery_address);
+    if (body.default_delivery_latitude !== undefined && body.default_delivery_latitude !== '') {
+      const lat = Number(body.default_delivery_latitude);
+      if (Number.isFinite(lat)) user.default_delivery_latitude = lat;
+    }
+    if (body.default_delivery_longitude !== undefined && body.default_delivery_longitude !== '') {
+      const lng = Number(body.default_delivery_longitude);
+      if (Number.isFinite(lng)) user.default_delivery_longitude = lng;
+    }
+    return ok(user, 'Default delivery address updated');
+  }
 
   const computeDeliveryFee = (pickupLat: number, pickupLng: number, destLat: number, destLng: number): number => {
     let dist = 3.0;

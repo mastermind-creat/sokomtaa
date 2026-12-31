@@ -1,7 +1,6 @@
 {
   "/api/[...path]/route": "app/api/[...path]/route.js",
-  "/trader/profile/page": "app/trader/profile/page.js",
-  "/admin/markets/page": "app/admin/markets/page.js",
-  "/admin/stalls/page": "app/admin/stalls/page.js",
-  "/admin/traders/page": "app/admin/traders/page.js"
+  "/profile/page": "app/profile/page.js",
+  "/trader/dashboard/page": "app/trader/dashboard/page.js",
+  "/trader/profile/page": "app/trader/profile/page.js"
 }

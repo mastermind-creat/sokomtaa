@@ -5,6 +5,7 @@ import api from '@/lib/api';
 import { User } from '@/types';
 import Image from 'next/image';
 import { useAuthStore } from '@/store/authStore';
+import { toast } from 'sonner';
 
 export default function DeliveryDefaultsCard({ user }: { user?: User }) {
     const queryClient = useQueryClient();
@@ -30,19 +31,20 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
     const handlePingLocation = () => {
         setIsPinging(true);
         if (!navigator.geolocation) {
-            alert('Geolocation is not supported by your browser.');
+            toast.error('Geolocation is not supported by your browser.');
             setIsPinging(false);
             return;
         }
 
         navigator.geolocation.getCurrentPosition(
             (position) => {
-                setLatitude(position.coords.latitude.toString());
-                setLongitude(position.coords.longitude.toString());
+                setLatitude(position.coords.latitude.toFixed(6));
+                setLongitude(position.coords.longitude.toFixed(6));
                 setIsPinging(false);
+                toast.success('Delivery GPS coordinates captured.');
             },
-            (error) => {
-                alert('Location permission denied or unavailable. You must allow location access to use Delivery.');
+            () => {
+                toast.error('Location permission denied or unavailable. Please allow location access.');
                 setIsPinging(false);
             },
             { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -67,9 +69,10 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
             useAuthStore.getState().refreshUser();
             setIsUpdating(false);
             setSelectedFile(null);
+            toast.success('Delivery address saved.');
         },
         onError: (err: any) => {
-            alert(err.response?.data?.message || err.message || 'Failed to update delivery defaults.');
+            toast.error(err.response?.data?.message || err.message || 'Failed to update delivery defaults.');
         }
     });
 
@@ -82,49 +85,51 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
     };
 
     return (
-        <div className="bg-white p-6 md:p-10 rounded-[2rem] md:rounded-[3rem] border border-gray-100 shadow-brand-sm space-y-8 mt-8">
-            <div className="flex items-center justify-between">
-                <h3 className="text-sm font-black uppercase tracking-[0.2em] text-green-950 flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600">
-                        <MapPin size={18} />
+        <div className="bg-white p-5 sm:p-8 rounded-3xl sm:rounded-[2.5rem] border border-gray-100 shadow-brand-sm space-y-5 sm:space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-xs sm:text-sm font-black uppercase tracking-[0.18em] text-green-950 flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600 shrink-0">
+                        <MapPin size={17} />
                     </div>
-                    Delivery Defaults
+                    Delivery Address
                 </h3>
                 {!isUpdating ? (
                     <button 
+                        type="button"
                         onClick={() => setIsUpdating(true)}
-                        className="text-[10px] font-black uppercase tracking-widest text-brand-600 hover:text-brand-700"
+                        className="h-9 px-3.5 rounded-xl bg-brand-50 text-[10px] font-black uppercase tracking-widest text-brand-700 hover:bg-brand-100 active:scale-95 transition-all"
                     >
-                        Edit Details
+                        Edit Address
                     </button>
                 ) : (
                     <button 
+                        type="button"
                         onClick={() => {
                             setIsUpdating(false);
                             setSelectedFile(null);
                             setImagePreview(user?.default_delivery_image_url || null);
                         }}
-                        className="text-[10px] font-black uppercase tracking-widest text-text-muted hover:text-text-primary"
+                        className="h-9 px-3.5 rounded-xl bg-gray-100 text-[10px] font-black uppercase tracking-widest text-text-muted hover:text-text-primary active:scale-95 transition-all"
                     >
                         Cancel
                     </button>
                 )}
             </div>
 
-            <p className="text-xs text-text-secondary leading-relaxed">
-                Set your default delivery location and optionally provide a photo of your gate or door to help riders find you faster.
+            <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
+                Your default delivery location when ordering as a customer. Optionally add a photo of your gate or door so riders find you faster.
             </p>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-4">
-                    <label className="text-[10px] font-black text-text-muted uppercase tracking-[0.2em] pl-1">Mtaa / Neighborhood</label>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+                <div className="space-y-2">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-[0.18em] pl-1">Mtaa / Neighborhood</label>
                     <div className="relative group">
                         <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-brand-600 transition-colors" size={18} />
                         <input 
                             value={mtaa}
                             disabled={!isUpdating}
                             onChange={(e) => setMtaa(e.target.value)}
-                            className={`w-full h-14 pl-12 pr-4 bg-neutral-50 rounded-2xl border-2 transition-all font-bold text-sm outline-none ${
+                            className={`w-full h-12 sm:h-14 pl-11 pr-4 bg-neutral-50 rounded-2xl border-2 transition-all font-bold text-base sm:text-sm outline-none ${
                                 isUpdating ? 'border-brand-100 bg-white focus:border-brand-500 shadow-inner' : 'border-transparent'
                             }`}
                             placeholder="e.g. Kibera, Langata, Ruaka"
@@ -132,15 +137,15 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
                     </div>
                 </div>
 
-                <div className="space-y-4">
-                    <label className="text-[10px] font-black text-text-muted uppercase tracking-[0.2em] pl-1">Detailed Address</label>
+                <div className="space-y-2">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-[0.18em] pl-1">Detailed Address</label>
                     <div className="relative group">
                         <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-brand-600 transition-colors" size={18} />
                         <input 
                             value={address}
                             disabled={!isUpdating}
                             onChange={(e) => setAddress(e.target.value)}
-                            className={`w-full h-14 pl-12 pr-4 bg-neutral-50 rounded-2xl border-2 transition-all font-bold text-sm outline-none ${
+                            className={`w-full h-12 sm:h-14 pl-11 pr-4 bg-neutral-50 rounded-2xl border-2 transition-all font-bold text-base sm:text-sm outline-none ${
                                 isUpdating ? 'border-brand-100 bg-white focus:border-brand-500 shadow-inner' : 'border-transparent'
                             }`}
                             placeholder="e.g. Block A, Apt 12, Sunrise Est"
@@ -148,41 +153,41 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
                     </div>
                 </div>
 
-                <div className="space-y-4 md:col-span-2">
-                    <div className="flex items-center justify-between">
-                        <label className="text-[10px] font-black text-text-muted uppercase tracking-[0.2em] pl-1">GPS Coordinates</label>
+                <div className="space-y-3 md:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[10px] font-black text-text-muted uppercase tracking-[0.18em] pl-1">GPS Coordinates</label>
                         {isUpdating && (
                             <button
                                 type="button"
                                 onClick={handlePingLocation}
                                 disabled={isPinging}
-                                className="text-[10px] font-black bg-brand-50 text-brand-700 px-3 py-1.5 rounded-lg border border-brand-100 uppercase tracking-widest flex items-center gap-1 hover:bg-brand-100 transition-colors"
+                                className="h-10 text-[10px] font-black bg-brand-50 text-brand-700 px-3.5 rounded-xl border border-brand-100 uppercase tracking-widest flex items-center gap-1.5 hover:bg-brand-100 active:scale-95 transition-all"
                             >
-                                {isPinging ? <Loader2 size={12} className="animate-spin" /> : <MapPin size={12} />}
+                                {isPinging ? <Loader2 size={13} className="animate-spin" /> : <MapPin size={13} />}
                                 Ping My Location
                             </button>
                         )}
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                        <div className="space-y-1.5">
                             <label className="text-[9px] font-bold text-text-muted uppercase tracking-widest pl-1">Latitude</label>
                             <input 
                                 value={latitude}
                                 disabled={!isUpdating}
                                 onChange={(e) => setLatitude(e.target.value)}
-                                className={`w-full h-14 px-4 bg-neutral-50 rounded-2xl border-2 transition-all font-bold text-sm outline-none ${
+                                className={`w-full h-12 sm:h-14 px-4 bg-neutral-50 rounded-2xl border-2 transition-all font-mono font-bold text-sm outline-none ${
                                     isUpdating ? 'border-brand-100 bg-white focus:border-brand-500 shadow-inner' : 'border-transparent'
                                 }`}
                                 placeholder="e.g. -1.2921"
                             />
                         </div>
-                        <div className="space-y-2.5">
+                        <div className="space-y-1.5">
                             <label className="text-[9px] font-bold text-text-muted uppercase tracking-widest pl-1">Longitude</label>
                             <input 
                                 value={longitude}
                                 disabled={!isUpdating}
                                 onChange={(e) => setLongitude(e.target.value)}
-                                className={`w-full h-14 px-4 bg-neutral-50 rounded-2xl border-2 transition-all font-bold text-sm outline-none ${
+                                className={`w-full h-12 sm:h-14 px-4 bg-neutral-50 rounded-2xl border-2 transition-all font-mono font-bold text-sm outline-none ${
                                     isUpdating ? 'border-brand-100 bg-white focus:border-brand-500 shadow-inner' : 'border-transparent'
                                 }`}
                                 placeholder="e.g. 36.8219"
@@ -231,17 +236,18 @@ export default function DeliveryDefaultsCard({ user }: { user?: User }) {
 
             {isUpdating && (
                 <button 
+                    type="button"
                     onClick={() => {
                         if (mtaa && (!latitude || !longitude)) {
-                            alert("Please click 'Ping My Location' to set your GPS coordinates. Riders need this to find you.");
+                            toast.error("Please tap 'Ping My Location' to set your GPS coordinates so riders can find you.");
                             return;
                         }
                         updateDefaultsMutation.mutate();
                     }}
                     disabled={updateDefaultsMutation.isPending}
-                    className="w-full h-16 bg-brand-600 text-white rounded-2xl flex items-center justify-center gap-3 text-sm font-black uppercase tracking-[0.2em] shadow-2xl shadow-brand-200 active:scale-95 transition-all"
+                    className="w-full h-14 bg-brand-600 text-white rounded-2xl flex items-center justify-center gap-2.5 text-xs sm:text-sm font-black uppercase tracking-[0.15em] shadow-xl shadow-brand-200 active:scale-95 transition-all"
                 >
-                    {updateDefaultsMutation.isPending ? <Loader2 className="animate-spin" /> : 'Save Delivery Defaults'}
+                    {updateDefaultsMutation.isPending ? <Loader2 className="animate-spin" /> : <><Save size={18} /> Save Delivery Address</>}
                 </button>
             )}
         </div>

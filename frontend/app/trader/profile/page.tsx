@@ -11,7 +11,8 @@ import {
     BadgeCheck, XCircle, ShoppingBag, Navigation2, MapPin, Lock
 } from 'lucide-react';
 import api from '@/lib/api';
-import { ApiResponse } from '@/types';
+import { ApiResponse, User as UserType } from '@/types';
+import DeliveryDefaultsCard from '@/components/resident/DeliveryDefaultsCard';
 
 import { useUIStore } from '@/store/uiStore';
 import { uploadToCloudinary } from '@/lib/cloudinary';
@@ -519,6 +520,15 @@ export default function TraderProfilePage() {
         retry: false
     });
 
+    const { data: userProfile } = useQuery<UserType>({
+        queryKey: ['profile'],
+        queryFn: async () => {
+            const res = await api.get<never, ApiResponse<UserType>>('/profile');
+            return res.data;
+        },
+        retry: false,
+    });
+
     // Fetch markets for the dropdown
     const { data: markets } = useQuery({
         queryKey: ['markets-list'],
@@ -683,37 +693,84 @@ export default function TraderProfilePage() {
         );
     }
 
+    const isManagedStall = !isFirstTimeSetup && current.stall_type === 'managed';
+    const stallTypeLabel = isManagedStall ? 'Managed Stall' : 'Independent Stall';
+
     const tabs = [
-        { id: 'business', label: 'Business Profile', icon: Store },
-        { id: 'kyc', label: 'Identity & KYC', icon: ShieldCheck },
-        { id: 'account', label: 'Account Settings', icon: User },
+        { id: 'business', label: 'Manage Stall', shortLabel: 'Stall', icon: Store },
+        { id: 'kyc', label: 'Identity & KYC', shortLabel: 'KYC', icon: ShieldCheck },
+        { id: 'account', label: 'Account & Delivery', shortLabel: 'Account', icon: User },
     ] as const;
 
     return (
-        <div className="max-w-4xl mx-auto px-4 py-6 pb-20">
+        <div className="max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-6 pb-32 sm:pb-24">
+            {/* Stall Type & Status Hero Header */}
+            {!isFirstTimeSetup && (
+                <div className="mb-5 bg-gradient-to-br from-green-950 via-green-900 to-brand-900 rounded-3xl sm:rounded-[2.5rem] p-5 sm:p-7 text-white shadow-xl relative overflow-hidden">
+                    <div className="absolute top-0 right-0 w-48 h-48 bg-white/5 rounded-full -mr-20 -mt-20 blur-2xl" />
+                    <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/15 border-2 border-white/25 overflow-hidden relative shrink-0 flex items-center justify-center text-2xl font-black">
+                                {current.avatar_url ? (
+                                    <Image src={current.avatar_url} alt={current.business_name || 'Stall'} fill className="object-cover" unoptimized />
+                                ) : (
+                                    <span>{current.business_name?.charAt(0) || 'S'}</span>
+                                )}
+                            </div>
+                            <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                    <span className={`px-2.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wider border flex items-center gap-1 ${
+                                        isManagedStall
+                                            ? 'bg-blue-500/25 border-blue-300/40 text-blue-100'
+                                            : 'bg-emerald-500/25 border-emerald-300/40 text-emerald-100'
+                                    }`}>
+                                        {isManagedStall ? <Lock size={10} /> : <MapPin size={10} />}
+                                        {stallTypeLabel}
+                                    </span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                        current.is_open ? 'bg-green-400/25 text-green-100' : 'bg-white/15 text-white/75'
+                                    }`}>
+                                        {current.is_open ? 'Open' : 'Closed'}
+                                    </span>
+                                </div>
+                                <h2 className="text-lg sm:text-2xl font-black tracking-tight truncate">
+                                    {current.business_name || 'Manage Your Stall'}
+                                </h2>
+                                <p className="text-xs text-brand-100/90 font-medium mt-0.5 truncate">
+                                    {isManagedStall
+                                        ? `${current.market?.name || 'County Market'}${current.stall?.stall_number ? ` · Stall ${current.stall.stall_number}` : ''} · Location locked by admin`
+                                        : 'You control stall name, photo, exact GPS location & trading hours'}
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => router.push('/profile')}
+                            className="h-11 px-4 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 active:scale-95 transition-all shrink-0"
+                        >
+                            <User size={14} /> Personal Profile
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Header / Tabs - Sticky on Mobile */}
-            <div className="sticky top-0 z-40 -mx-4 px-4 py-3 bg-white/80 backdrop-blur-md border-b border-gray-100 mb-8 sm:relative sm:top-auto sm:mx-0 sm:px-0 sm:bg-transparent sm:backdrop-blur-none sm:border-none">
-                <div className="flex items-center gap-1 bg-gray-100/80 p-1 rounded-2xl">
+            <div className="sticky top-0 z-40 -mx-3 sm:mx-0 px-3 sm:px-0 py-2.5 sm:py-0 bg-surface-base/95 backdrop-blur-md sm:bg-transparent sm:backdrop-blur-none border-b border-gray-100 sm:border-none mb-5 sm:mb-7">
+                <div className="flex items-center gap-1 bg-gray-100/90 p-1 rounded-2xl">
                     {tabs.map(tab => (
                         <button
                             key={tab.id}
+                            type="button"
                             onClick={() => setActiveTab(tab.id)}
-                            className={`flex-1 flex items-center justify-center gap-2 px-3 py-3.5 rounded-xl text-xs sm:text-sm font-black transition-all relative ${
+                            className={`flex-1 min-h-[46px] flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-2.5 rounded-xl text-[11px] sm:text-sm font-black transition-all relative ${
                                 activeTab === tab.id
                                     ? 'bg-white text-brand-600 shadow-sm border border-gray-100'
                                     : 'text-gray-500 hover:text-gray-700'
                             }`}
                         >
-                            <tab.icon size={16} className={activeTab === tab.id ? 'text-brand-600' : 'text-gray-400'} />
-                            <span className="hidden xs:inline">{tab.label}</span>
-                            <span className="xs:hidden">{tab.id === 'business' ? 'Profile' : tab.id === 'kyc' ? 'KYC' : 'Account'}</span>
-                            
-                            {activeTab === tab.id && (
-                                <motion.div 
-                                    layoutId="activeTab"
-                                    className="absolute inset-0 bg-white rounded-xl shadow-sm border border-gray-100 -z-10"
-                                />
-                            )}
+                            <tab.icon size={15} className={`shrink-0 ${activeTab === tab.id ? 'text-brand-600' : 'text-gray-400'}`} />
+                            <span className="hidden sm:inline truncate">{tab.label}</span>
+                            <span className="sm:hidden truncate">{tab.shortLabel}</span>
                         </button>
                     ))}
                 </div>
@@ -721,7 +778,7 @@ export default function TraderProfilePage() {
 
             {/* First-time Setup Banner */}
             {isFirstTimeSetup && (
-                <div className="mb-6 flex items-start gap-4 bg-brand-50 border-2 border-brand-100 rounded-[2rem] p-5">
+                <div className="mb-5 flex items-start gap-3.5 bg-brand-50 border-2 border-brand-100 rounded-3xl p-4 sm:p-5">
                     <div className="w-10 h-10 rounded-2xl bg-brand-600 text-white flex items-center justify-center shrink-0">
                         <Store size={20} />
                     </div>
@@ -739,23 +796,24 @@ export default function TraderProfilePage() {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.2 }}
-                    className="space-y-6"
+                    className="space-y-5 sm:space-y-6"
                 >
-                    {/* Tab 1: Business Profile */}
+                    {/* Tab 1: Manage Stall */}
                     {activeTab === 'business' && (
-                        <div className="space-y-6">
+                        <div className="space-y-5 sm:space-y-6">
                             {/* Banner & Avatar Section */}
-                            <section className="relative bg-white rounded-[2.5rem] border border-gray-100 shadow-sm overflow-hidden">
-                                <div className="h-44 relative group">
+                            <section className="relative bg-white rounded-3xl sm:rounded-[2.5rem] border border-gray-100 shadow-sm overflow-hidden">
+                                <div className="h-36 sm:h-44 relative">
                                     {current.banner_url ? (
                                         <Image src={current.banner_url} alt="Banner" fill className="object-cover" unoptimized />
                                     ) : (
-                                        <div className="w-full h-full bg-gradient-to-br from-brand-600/10 via-brand-50 to-amber-50" />
+                                        <div className="w-full h-full bg-gradient-to-br from-brand-600/15 via-brand-50 to-amber-50" />
                                     )}
-                                    <div className="absolute inset-0 bg-black/10 group-hover:bg-black/20 transition-all" />
+                                    <div className="absolute inset-0 bg-black/15" />
                                     <button 
+                                        type="button"
                                         onClick={() => bannerInputRef.current?.click()}
-                                        className="absolute bottom-4 right-4 flex items-center gap-2 px-4 py-2.5 bg-white/90 backdrop-blur-md rounded-xl text-xs font-black text-brand-600 shadow-xl hover:bg-white transition-all"
+                                        className="absolute bottom-3 right-3 h-10 flex items-center gap-1.5 px-3.5 bg-white/95 backdrop-blur-md rounded-xl text-[11px] font-black text-brand-700 shadow-lg active:scale-95 transition-all"
                                     >
                                         <Camera size={14} />
                                         {(isUploadingBanner || isUploadingBannerSetup) ? 'Uploading...' : 'Change Cover'}
@@ -763,61 +821,64 @@ export default function TraderProfilePage() {
                                     <input type="file" ref={bannerInputRef} onChange={handleBannerChange} className="hidden" accept="image/*" />
                                 </div>
 
-                                <div className="px-6 pb-8 relative">
-                                    <div className="absolute -top-12 left-6">
-                                        <div className="relative w-24 h-24 rounded-3xl border-4 border-white bg-white shadow-2xl overflow-hidden group">
-                                            {current.avatar_url ? (
-                                                <Image src={current.avatar_url} alt="Avatar" fill className="object-cover" unoptimized />
-                                            ) : (
-                                                <div className="w-full h-full flex items-center justify-center text-3xl font-black text-brand-600 bg-brand-50">
-                                                    {current.business_name?.charAt(0) ?? '?'}
-                                                </div>
-                                            )}
+                                <div className="px-5 sm:px-6 pb-6 sm:pb-8 relative">
+                                    <div className="absolute -top-11 left-5 sm:left-6">
+                                        <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl border-4 border-white bg-white shadow-xl">
+                                            <div className="w-full h-full rounded-xl sm:rounded-[1.25rem] overflow-hidden relative">
+                                                {current.avatar_url ? (
+                                                    <Image src={current.avatar_url} alt="Avatar" fill className="object-cover" unoptimized />
+                                                ) : (
+                                                    <div className="w-full h-full flex items-center justify-center text-3xl font-black text-brand-600 bg-brand-50">
+                                                        {current.business_name?.charAt(0) ?? '?'}
+                                                    </div>
+                                                )}
+                                                {(isUploadingAvatar || isUploadingAvatarSetup) && (
+                                                    <div className="absolute inset-0 bg-white/80 flex items-center justify-center">
+                                                        <Loader2 className="animate-spin text-brand-600" />
+                                                    </div>
+                                                )}
+                                            </div>
                                             <button 
+                                                type="button"
                                                 onClick={() => avatarInputRef.current?.click()}
-                                                aria-label="Change Profile Picture"
-                                                className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all"
+                                                aria-label="Change Stall Picture"
+                                                className="absolute -bottom-1.5 -right-1.5 w-9 h-9 rounded-xl bg-brand-600 text-white border-2 border-white shadow-lg flex items-center justify-center active:scale-90 transition-all"
                                             >
-                                                <Camera className="text-white" size={24} />
+                                                <Camera size={15} />
                                             </button>
                                             <input type="file" ref={avatarInputRef} onChange={handleAvatarChange} className="hidden" accept="image/*" />
-                                            {(isUploadingAvatar || isUploadingAvatarSetup) && (
-                                                <div className="absolute inset-0 bg-white/80 flex items-center justify-center">
-                                                    <Loader2 className="animate-spin text-brand-600" />
-                                                </div>
-                                            )}
                                         </div>
                                     </div>
                                     
-                                    <div className="pt-16 grid md:grid-cols-2 gap-6">
-                                        <FormField label="Business Name (English)" id="bizName">
+                                    <div className="pt-14 sm:pt-16 grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+                                        <FormField label="Stall / Business Name (English)" id="bizName">
                                             <input
                                                 id="bizName"
                                                 type="text"
                                                 value={current.business_name ?? ''}
                                                 onChange={e => set('business_name', e.target.value)}
-                                                className="w-full h-14 px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base font-bold text-green-950 focus:bg-white focus:ring-4 focus:ring-brand-600/5 focus:border-brand-600 transition-all"
+                                                className="w-full h-12 sm:h-14 px-4 sm:px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base font-bold text-green-950 focus:bg-white focus:ring-4 focus:ring-brand-600/5 focus:border-brand-600 transition-all"
                                                 placeholder="e.g. Mama Mboga Fresh"
                                             />
                                         </FormField>
-                                        <FormField label="Business Name (Swahili)" id="bizNameSw">
+                                        <FormField label="Stall Name (Swahili)" id="bizNameSw">
                                             <input
                                                 id="bizNameSw"
                                                 type="text"
                                                 value={current.business_name_sw ?? ''}
                                                 onChange={e => set('business_name_sw', e.target.value)}
-                                                className="w-full h-14 px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base font-bold text-green-950 focus:bg-white focus:ring-4 focus:ring-brand-600/5 focus:border-brand-600 transition-all"
+                                                className="w-full h-12 sm:h-14 px-4 sm:px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base font-bold text-green-950 focus:bg-white focus:ring-4 focus:ring-brand-600/5 focus:border-brand-600 transition-all"
                                                 placeholder="Optional Swahili name"
                                             />
                                         </FormField>
                                         <div className="md:col-span-2">
-                                            <FormField label="Business Description" id="desc">
+                                            <FormField label="Stall Description" id="desc">
                                                 <textarea
                                                     id="desc"
                                                     value={current.description ?? ''}
                                                     onChange={e => set('description', e.target.value)}
-                                                    rows={4}
-                                                    className="w-full px-5 py-4 bg-gray-50 border border-gray-100 rounded-2xl text-base font-medium text-green-950 focus:bg-white focus:ring-4 focus:ring-brand-600/5 focus:border-brand-600 transition-all resize-none"
+                                                    rows={3}
+                                                    className="w-full px-4 sm:px-5 py-3.5 sm:py-4 bg-gray-50 border border-gray-100 rounded-2xl text-base font-medium text-green-950 focus:bg-white focus:ring-4 focus:ring-brand-600/5 focus:border-brand-600 transition-all resize-none"
                                                     placeholder="Describe what you sell and why customers should choose you..."
                                                 />
                                             </FormField>
@@ -827,10 +888,22 @@ export default function TraderProfilePage() {
                             </section>
 
                             {/* Market & Stall Section */}
-                            <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-8">
-                                <h3 className="text-lg font-black text-green-950 mb-6 flex items-center gap-3">
-                                    <Store className="text-brand-600" /> Market & Stall Location
-                                </h3>
+                            <section className="bg-white rounded-3xl sm:rounded-[2.5rem] border border-gray-100 shadow-sm p-5 sm:p-8">
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-5 sm:mb-6">
+                                    <h3 className="text-base sm:text-lg font-black text-green-950 flex items-center gap-2.5">
+                                        <Store className="text-brand-600 shrink-0" size={20} /> Market &amp; Stall Details
+                                    </h3>
+                                    {!isFirstTimeSetup && (
+                                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border flex items-center gap-1 ${
+                                            isManagedStall
+                                                ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        }`}>
+                                            {isManagedStall ? <Lock size={11} /> : <MapPin size={11} />}
+                                            {stallTypeLabel}
+                                        </span>
+                                    )}
+                                </div>
                                 
                                 <div className="grid md:grid-cols-2 gap-6">
                                     <FormField label="Assigned Market" id="marketId">
@@ -917,18 +990,18 @@ export default function TraderProfilePage() {
                             />
 
                             {/* Trading Hours Section */}
-                            <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-8">
-                                <h3 className="text-lg font-black text-green-950 mb-6 flex items-center gap-3">
-                                    <Clock className="text-brand-600" /> Trading Schedule
+                            <section className="bg-white rounded-3xl sm:rounded-[2.5rem] border border-gray-100 shadow-sm p-5 sm:p-8">
+                                <h3 className="text-base sm:text-lg font-black text-green-950 mb-5 flex items-center gap-2.5">
+                                    <Clock className="text-brand-600 shrink-0" size={20} /> Trading Schedule
                                 </h3>
-                                <div className="grid grid-cols-2 gap-6">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
                                     <FormField label="Opening Time" id="open">
                                         <input
                                             id="open"
                                             type="time"
                                             value={current.opening_time ?? ''}
                                             onChange={e => set('opening_time', e.target.value)}
-                                            className="w-full h-14 px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base font-bold focus:bg-white transition-all"
+                                            className="w-full h-12 sm:h-14 px-4 sm:px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base font-bold focus:bg-white transition-all"
                                         />
                                     </FormField>
                                     <FormField label="Closing Time" id="close">
@@ -937,29 +1010,29 @@ export default function TraderProfilePage() {
                                             type="time"
                                             value={current.closing_time ?? ''}
                                             onChange={e => set('closing_time', e.target.value)}
-                                            className="w-full h-14 px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base font-bold focus:bg-white transition-all"
+                                            className="w-full h-12 sm:h-14 px-4 sm:px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base font-bold focus:bg-white transition-all"
                                         />
                                     </FormField>
                                 </div>
-                                <div className="mt-8 p-6 bg-gray-50 rounded-3xl flex items-center justify-between">
-                                    <div>
-                                        <div className="flex items-center gap-2">
-                                            <h4 className="text-sm font-black text-green-900 uppercase tracking-wider">Operational Status</h4>
-                                            <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase ${current.is_open ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'}`}>
+                                <div className="mt-6 p-4 sm:p-6 bg-gray-50 rounded-2xl sm:rounded-3xl flex items-center justify-between gap-4">
+                                    <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <h4 className="text-xs sm:text-sm font-black text-green-900 uppercase tracking-wider">Operational Status</h4>
+                                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${current.is_open ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'}`}>
                                                 {current.is_open ? 'Live' : 'Closed'}
                                             </span>
                                         </div>
                                         <p className="text-xs font-bold text-gray-500 mt-1 leading-relaxed">
-                                            This is a manual override. <br/>
-                                            <span className="text-brand-600">Note:</span> Your stall automatically closes outside business hours.
+                                            Manual override. <span className="text-brand-600">Auto-closes outside hours.</span>
                                         </p>
                                     </div>
                                     <button
+                                        type="button"
                                         onClick={() => set('is_open', !current.is_open)}
                                         aria-label="Toggle operating status"
-                                        className={`relative w-16 h-8 rounded-full transition-all duration-300 ${current.is_open ? 'bg-brand-600' : 'bg-gray-300'}`}
+                                        className={`relative w-16 h-9 shrink-0 rounded-full transition-all duration-300 ${current.is_open ? 'bg-brand-600' : 'bg-gray-300'}`}
                                     >
-                                        <div className={`absolute top-1 w-6 h-6 bg-white rounded-full shadow-md transition-all duration-300 ${current.is_open ? 'left-9' : 'left-1'}`} />
+                                        <div className={`absolute top-1.5 w-6 h-6 bg-white rounded-full shadow-md transition-all duration-300 ${current.is_open ? 'left-9' : 'left-1.5'}`} />
                                     </button>
                                 </div>
                             </section>
@@ -1012,15 +1085,15 @@ export default function TraderProfilePage() {
 
                             {/* Document Grid */}
                             <div className="grid md:grid-cols-2 gap-6">
-                                <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-8 space-y-6">
-                                    <h3 className="text-base font-black text-green-950 flex items-center gap-3">
-                                        <FileText className="text-brand-600" /> National ID
+                                <section className="bg-white rounded-3xl sm:rounded-[2.5rem] border border-gray-100 shadow-sm p-5 sm:p-8 space-y-5">
+                                    <h3 className="text-base font-black text-green-950 flex items-center gap-2.5">
+                                        <FileText className="text-brand-600" size={19} /> National ID
                                     </h3>
                                     <div className="space-y-4">
-                                        <div className="grid grid-cols-2 gap-4">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                             {/* ID Front */}
-                                            <div className="space-y-2 text-center">
-                                                <div className="relative aspect-[4/3] bg-gray-50 border-2 border-dashed border-gray-200 rounded-3xl flex items-center justify-center overflow-hidden group hover:border-brand-600 hover:bg-brand-50 transition-all">
+                                            <div className="space-y-2.5">
+                                                <div className="relative aspect-[4/3] bg-gray-50 border-2 border-dashed border-gray-200 rounded-2xl flex items-center justify-center overflow-hidden">
                                                     {kycFiles.id_front ? (
                                                         <img src={URL.createObjectURL(kycFiles.id_front)} className="object-cover w-full h-full" alt="Preview" />
                                                     ) : current.id_front_url ? (
@@ -1028,16 +1101,18 @@ export default function TraderProfilePage() {
                                                     ) : (
                                                         <Camera className="text-gray-300" size={32} />
                                                     )}
-                                                    <div className="absolute inset-0 flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-all bg-black/40 gap-2">
+                                                </div>
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider">Front</span>
+                                                    <div className="flex items-center gap-1.5">
                                                         <button 
                                                             type="button"
                                                             onClick={() => setActiveCamera('id_front')}
-                                                            className="px-4 py-2 bg-brand-600 text-white text-[10px] font-black uppercase rounded-full"
+                                                            className="h-9 px-3 bg-brand-600 text-white text-[10px] font-black uppercase rounded-xl active:scale-95 transition-all"
                                                         >
-                                                            Take Photo
+                                                            Scan
                                                         </button>
-                                                        <span className="text-white text-[8px] font-bold uppercase">or</span>
-                                                        <label className="px-4 py-2 bg-white text-gray-900 text-[10px] font-black uppercase rounded-full cursor-pointer">
+                                                        <label className="h-9 px-3 bg-gray-100 text-gray-800 text-[10px] font-black uppercase rounded-xl cursor-pointer flex items-center active:scale-95 transition-all">
                                                             Upload
                                                             <input 
                                                                 type="file" 
@@ -1048,11 +1123,10 @@ export default function TraderProfilePage() {
                                                         </label>
                                                     </div>
                                                 </div>
-                                                <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Front Side</span>
                                             </div>
                                             {/* ID Back */}
-                                            <div className="space-y-2 text-center">
-                                                <div className="relative aspect-[4/3] bg-gray-50 border-2 border-dashed border-gray-200 rounded-3xl flex items-center justify-center overflow-hidden group hover:border-brand-600 hover:bg-brand-50 transition-all">
+                                            <div className="space-y-2.5">
+                                                <div className="relative aspect-[4/3] bg-gray-50 border-2 border-dashed border-gray-200 rounded-2xl flex items-center justify-center overflow-hidden">
                                                     {kycFiles.id_back ? (
                                                         <img src={URL.createObjectURL(kycFiles.id_back)} className="object-cover w-full h-full" alt="Preview" />
                                                     ) : current.id_back_url ? (
@@ -1060,16 +1134,18 @@ export default function TraderProfilePage() {
                                                     ) : (
                                                         <Camera className="text-gray-300" size={32} />
                                                     )}
-                                                    <div className="absolute inset-0 flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-all bg-black/40 gap-2">
+                                                </div>
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider">Back</span>
+                                                    <div className="flex items-center gap-1.5">
                                                         <button 
                                                             type="button"
                                                             onClick={() => setActiveCamera('id_back')}
-                                                            className="px-4 py-2 bg-brand-600 text-white text-[10px] font-black uppercase rounded-full"
+                                                            className="h-9 px-3 bg-brand-600 text-white text-[10px] font-black uppercase rounded-xl active:scale-95 transition-all"
                                                         >
-                                                            Take Photo
+                                                            Scan
                                                         </button>
-                                                        <span className="text-white text-[8px] font-bold uppercase">or</span>
-                                                        <label className="px-4 py-2 bg-white text-gray-900 text-[10px] font-black uppercase rounded-full cursor-pointer">
+                                                        <label className="h-9 px-3 bg-gray-100 text-gray-800 text-[10px] font-black uppercase rounded-xl cursor-pointer flex items-center active:scale-95 transition-all">
                                                             Upload
                                                             <input 
                                                                 type="file" 
@@ -1080,11 +1156,11 @@ export default function TraderProfilePage() {
                                                         </label>
                                                     </div>
                                                 </div>
-                                                <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Back Side</span>
                                             </div>
                                         </div>
                                         {(kycFiles.id_front || kycFiles.id_back) && (
                                             <button 
+                                                type="button"
                                                 onClick={() => kycFiles.id_front && kycFiles.id_back && submitKyc({ id_front: kycFiles.id_front, id_back: kycFiles.id_back })}
                                                 disabled={!kycFiles.id_front || !kycFiles.id_back || isSubmittingKyc}
                                                 className="w-full h-12 bg-brand-600 text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-brand-700 transition-all disabled:opacity-50"
@@ -1095,49 +1171,50 @@ export default function TraderProfilePage() {
                                     </div>
                                 </section>
 
-                                <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-8 space-y-6">
-                                    <h3 className="text-base font-black text-green-950 flex items-center gap-3">
-                                        <Upload className="text-brand-600" /> Business Permit
+                                <section className="bg-white rounded-3xl sm:rounded-[2.5rem] border border-gray-100 shadow-sm p-5 sm:p-8 space-y-5">
+                                    <h3 className="text-base font-black text-green-950 flex items-center gap-2.5">
+                                        <Upload className="text-brand-600" size={19} /> Business Permit
                                     </h3>
                                     <FormField label="Permit Number" id="permitNum">
                                         <input
                                             id="permitNum"
                                             value={current.permit_number ?? ''}
                                             onChange={e => set('permit_number', e.target.value)}
-                                            className="w-full h-12 px-5 bg-gray-50 border border-gray-100 rounded-2xl text-sm font-bold focus:bg-white transition-all"
+                                            className="w-full h-12 px-4 sm:px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base sm:text-sm font-bold focus:bg-white transition-all"
                                             placeholder="Enter permit number..."
                                         />
                                     </FormField>
-                                    <div className="relative aspect-[16/9] bg-gray-50 border-2 border-dashed border-gray-200 rounded-3xl flex items-center justify-center overflow-hidden group hover:border-brand-600 hover:bg-brand-50 transition-all">
+                                    <div className="relative aspect-[16/9] bg-gray-50 border-2 border-dashed border-gray-200 rounded-2xl flex items-center justify-center overflow-hidden">
                                         {current.permit_image_url ? (
                                             <Image src={current.permit_image_url} alt="Permit" fill className="object-cover" unoptimized />
                                         ) : (
                                             <div className="text-center p-4">
                                                 <Upload className="text-gray-300 mx-auto mb-2" size={32} />
-                                                <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Upload Permit Photo</p>
+                                                <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">No permit photo yet</p>
                                             </div>
                                         )}
-                                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center gap-3 transition-all">
-                                            <button 
-                                                type="button"
-                                                onClick={() => setActiveCamera('permit')}
-                                                className="px-6 py-2 bg-brand-600 text-white text-[10px] font-black uppercase rounded-full shadow-lg"
-                                            >
-                                                Scan Permit
-                                            </button>
-                                            <button 
-                                                onClick={() => permitInputRef.current?.click()}
-                                                className="px-6 py-2 bg-white text-gray-900 text-[10px] font-black uppercase rounded-full shadow-lg"
-                                            >
-                                                Upload Photo
-                                            </button>
-                                        </div>
                                         <input type="file" ref={permitInputRef} onChange={handlePermitChange} className="hidden" accept="image/*" />
                                         {isUploadingPermit && (
                                             <div className="absolute inset-0 bg-white/80 flex items-center justify-center">
                                                 <Loader2 className="animate-spin text-brand-600" />
                                             </div>
                                         )}
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <button 
+                                            type="button"
+                                            onClick={() => setActiveCamera('permit')}
+                                            className="h-11 bg-brand-600 text-white text-[11px] font-black uppercase tracking-wider rounded-xl shadow-sm active:scale-95 transition-all"
+                                        >
+                                            Scan Permit
+                                        </button>
+                                        <button 
+                                            type="button"
+                                            onClick={() => permitInputRef.current?.click()}
+                                            className="h-11 bg-gray-100 text-gray-800 text-[11px] font-black uppercase tracking-wider rounded-xl active:scale-95 transition-all"
+                                        >
+                                            Upload Photo
+                                        </button>
                                     </div>
                                 </section>
                             </div>
@@ -1175,17 +1252,17 @@ export default function TraderProfilePage() {
                                 </div>
                             </section>
 
-                            <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-8 space-y-6">
-                                <h3 className="text-base font-black text-green-950 flex items-center gap-3">
-                                    <Phone className="text-brand-600" /> Payment & Communication
+                            <section className="bg-white rounded-3xl sm:rounded-[2.5rem] border border-gray-100 shadow-sm p-5 sm:p-8 space-y-5">
+                                <h3 className="text-base font-black text-green-950 flex items-center gap-2.5">
+                                    <Phone className="text-brand-600" size={19} /> Payment &amp; Communication
                                 </h3>
-                                <div className="grid md:grid-cols-2 gap-6">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
                                     <FormField label="M-Pesa Number" id="mpesa">
                                         <input
                                             id="mpesa"
                                             value={current.mpesa_number ?? ''}
                                             onChange={e => set('mpesa_number', e.target.value)}
-                                            className="w-full h-12 px-5 bg-gray-50 border border-gray-100 rounded-2xl text-sm font-mono font-bold focus:bg-white transition-all"
+                                            className="w-full h-12 sm:h-14 px-4 sm:px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base sm:text-sm font-mono font-bold focus:bg-white transition-all"
                                             placeholder="+254 7XX XXX XXX"
                                         />
                                     </FormField>
@@ -1193,12 +1270,15 @@ export default function TraderProfilePage() {
                                         <input
                                             id="email"
                                             defaultValue={current.user?.email ?? authUser?.email ?? ''}
-                                            className="w-full h-12 px-5 bg-gray-50 border border-gray-100 rounded-2xl text-sm font-bold focus:bg-white transition-all"
+                                            className="w-full h-12 sm:h-14 px-4 sm:px-5 bg-gray-50 border border-gray-100 rounded-2xl text-base sm:text-sm font-bold focus:bg-white transition-all"
                                             placeholder="your@email.com"
                                         />
                                     </FormField>
                                 </div>
                             </section>
+
+                            {/* Personal Delivery Address — so traders can also order as customers */}
+                            <DeliveryDefaultsCard user={userProfile} />
 
                             {/* User Actions */}
                             <section className="space-y-4">
@@ -1300,9 +1380,10 @@ export default function TraderProfilePage() {
                 </div>
             )}
 
-            {/* Save Button - Non-sticky, at the bottom of the content */}
-            <div className="mt-12 mb-20 px-4 md:px-0">
+            {/* Save Button */}
+            <div className="mt-8 mb-6">
                 <button
+                    type="button"
                     onClick={() => {
                         setFormError(null);
                         // Strip non-serialisable / server-computed fields before sending
@@ -1315,21 +1396,21 @@ export default function TraderProfilePage() {
                         }
                     }}
                     disabled={isPending || (!isFirstTimeSetup && Object.keys(form).length === 0)}
-                    className={`w-full h-16 rounded-[1.25rem] font-black text-base shadow-2xl flex items-center justify-center gap-3 transition-all active:scale-95 disabled:opacity-50 ${
+                    className={`w-full h-14 sm:h-16 rounded-2xl font-black text-sm sm:text-base shadow-xl flex items-center justify-center gap-2.5 transition-all active:scale-95 disabled:opacity-50 ${
                         saved ? 'bg-green-600 shadow-green-200' : 'bg-brand-600 shadow-brand-200 hover:bg-brand-700'
                     } text-white`}
                 >
                     {isPending ? (
-                        <Loader2 className="animate-spin" size={24} />
+                        <Loader2 className="animate-spin" size={22} />
                     ) : saved ? (
                         <>
-                            <CheckCircle2 size={24} />
+                            <CheckCircle2 size={22} />
                             Changes Saved Successfully!
                         </>
                     ) : (
                         <>
-                            <Save size={24} />
-                            {isFirstTimeSetup ? 'Complete Store Setup' : 'Save Profile Changes'}
+                            <Save size={22} />
+                            {isFirstTimeSetup ? 'Complete Store Setup' : activeTab === 'business' ? 'Save Stall Changes' : 'Save Profile Changes'}
                         </>
                     )}
                 </button>

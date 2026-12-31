@@ -78,6 +78,7 @@ export default function TraderMobileSidebar({ isOpen, onClose }: TraderMobileSid
         {
             title: t('sidebar.store_mgmt') || 'Store Management',
             items: [
+                { icon: Store, label: 'Manage Stall', path: '/trader/profile' },
                 { icon: CreditCard, label: t('sidebar.my_wallet') || 'Wallet Yangu', path: '/trader/wallet' },
                 { icon: BarChart3, label: t('sidebar.store_analytics'), path: '/trader/analytics' },
                 { icon: MessageSquare, label: t('sidebar.reviews'), path: '/trader/reviews' },
