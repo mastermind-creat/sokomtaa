@@ -96,13 +96,18 @@ class ApplicationReviewController extends Controller
                 }
 
                 // 3. Update Trader Profile
-                $trader->update([
+                $traderUpdates = [
                     'stall_id'   => $stall ? $stall->id : null,
                     'stall_type' => $application->stall_type,
                     'market_id'  => $application->market_id,
-                    'latitude'   => $application->market?->latitude,
-                    'longitude'  => $application->market?->longitude,
-                ]);
+                ];
+                $hasExistingIndependentPin = $application->stall_type === 'independent'
+                    && $trader->latitude && $trader->longitude;
+                if (!$hasExistingIndependentPin && $application->market) {
+                    $traderUpdates['latitude']  = $application->market->latitude;
+                    $traderUpdates['longitude'] = $application->market->longitude;
+                }
+                $trader->update($traderUpdates);
 
                 // 4. Update Application
                 $application->update([

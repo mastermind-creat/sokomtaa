@@ -88,6 +88,9 @@ interface StallLocationPickerMapProps {
     stallLabel?: string;
     interactive?: boolean;
     heightClassName?: string;
+    hintText?: string;
+    pinLegendLabel?: string;
+    centerLabel?: string;
     onChange?: (lat: number, lng: number) => void;
 }
 
@@ -100,6 +103,9 @@ export default function StallLocationPickerMap({
     stallLabel = 'Your Stall',
     interactive = true,
     heightClassName = 'h-64 sm:h-72',
+    hintText = 'Tap anywhere on the map or drag the green pin to set your exact stall location.',
+    pinLegendLabel = 'Stall Pin',
+    centerLabel = 'Stall',
     onChange,
 }: StallLocationPickerMapProps) {
     const [flyState, setFlyState] = React.useState<{ center: [number, number]; trigger: number }>({
@@ -210,7 +216,7 @@ export default function StallLocationPickerMap({
                         title="Center on stall"
                     >
                         <Crosshair size={13} className="text-brand-600" />
-                        Stall
+                        {centerLabel}
                     </button>
                 )}
                 {hasMarket && (
@@ -228,10 +234,10 @@ export default function StallLocationPickerMap({
 
             {interactive && (
                 <div className="px-3 py-2 bg-white/95 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-gray-500">
-                    <span>Tap anywhere on the map or drag the green pin to set your exact stall location.</span>
+                    <span>{hintText}</span>
                     <div className="flex items-center gap-3 shrink-0">
                         <span className="flex items-center gap-1 text-green-800">
-                            <span className="w-2.5 h-2.5 rounded-full bg-[#1B6B3A] inline-block" /> Stall Pin
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#1B6B3A] inline-block" /> {pinLegendLabel}
                         </span>
                         {hasMarket && (
                             <span className="flex items-center gap-1 text-amber-700">

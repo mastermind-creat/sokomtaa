@@ -25,6 +25,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ApiResponse, Market } from '@/types';
 import { cn } from '@/lib/utils';
 import { MarketModal } from '@/components/admin/MarketModal';
+import { toast } from 'sonner';
 
 export default function AdminMarketsPage() {
     const { setPageTitle } = useUIStore();
@@ -53,11 +54,13 @@ export default function AdminMarketsPage() {
         mutationFn: (data: FormData) => api.post('/admin/markets', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-markets'] });
+            queryClient.invalidateQueries({ queryKey: ['admin-traders'] });
             setIsModalOpen(false);
+            toast.success('Market hub created.');
         },
         onError: (err: any) => {
             const msg = err.response?.data?.message || err.message || 'Failed to create market.';
-            alert(`Error: ${msg}`);
+            toast.error(msg);
         }
     });
 
@@ -69,12 +72,14 @@ export default function AdminMarketsPage() {
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-markets'] });
+            queryClient.invalidateQueries({ queryKey: ['admin-traders'] });
             setIsModalOpen(false);
             setSelectedMarket(null);
+            toast.success('Market hub updated & managed trader coordinates synced.');
         },
         onError: (err: any) => {
             const msg = err.response?.data?.message || err.message || 'Failed to update market.';
-            alert(`Error: ${msg}`);
+            toast.error(msg);
         }
     });
 
@@ -82,10 +87,11 @@ export default function AdminMarketsPage() {
         mutationFn: (id: number) => api.delete(`/admin/markets/${id}`),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-markets'] });
+            toast.success('Market deleted.');
         },
         onError: (err: any) => {
             const msg = err.response?.data?.message || err.message || 'Failed to delete market.';
-            alert(`ACTION BLOCKED: ${msg}\n\nPlease ensure the market has no active traders or stalls before deleting.`);
+            toast.error(`Action blocked: ${msg}`);
         }
     });
 
@@ -94,24 +100,24 @@ export default function AdminMarketsPage() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-markets'] });
         },
-        onError: () => alert('Failed to update market status.')
+        onError: () => toast.error('Failed to update market status.')
     });
 
     const resetInfrastructureMutation = useMutation({
         mutationFn: (id: number) => api.post(`/admin/markets/${id}/reset-stalls`),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-markets'] });
-            alert('Market infrastructure has been reset to standard template.');
+            toast.success('Market infrastructure has been reset to standard template.');
         },
-        onError: () => alert('Failed to reset infrastructure.')
+        onError: () => toast.error('Failed to reset infrastructure.')
     });
 
     const syncFeesMutation = useMutation({
-        mutationFn: (marketId: number) => api.post<ApiResponse<any>>('/admin/stalls/bulk-update-fees', { market_id: marketId }),
-        onSuccess: (res) => {
-            alert(res.data.message || 'Stall fees updated successfully.');
+        mutationFn: (marketId: number) => api.post<never, ApiResponse<any>>('/admin/stalls/bulk-update-fees', { market_id: marketId }),
+        onSuccess: (res: any) => {
+            toast.success(res?.message || res?.data?.message || 'Stall fees updated successfully.');
         },
-        onError: () => alert('Failed to sync fees.')
+        onError: () => toast.error('Failed to sync fees.')
     });
 
     const handleSyncFees = (id: number) => {
@@ -261,9 +267,25 @@ export default function AdminMarketsPage() {
                                             return (
                                                 <>
                                                     <div className="flex justify-between items-end">
-                                                        <div className="flex flex-col">
-                                                            <span className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-1">Estate Location</span>
-                                                            <span className="text-xs font-bold text-text-secondary">{market.estate}, {market.location}</span>
+                                                        <div className="flex flex-col gap-1.5 min-w-0">
+                                                            <div>
+                                                                <span className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-0.5 block">Estate Location</span>
+                                                                <span className="text-xs font-bold text-text-secondary">{market.estate}, {market.location}</span>
+                                                            </div>
+                                                            {(() => {
+                                                                const lat = Number(market.latitude);
+                                                                const lng = Number(market.longitude);
+                                                                const isPinned = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0);
+                                                                return isPinned ? (
+                                                                    <span className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-100 text-[9px] font-black uppercase tracking-wider">
+                                                                        <MapPin size={10} /> GPS Pinned · <span className="font-mono normal-case">{lat.toFixed(4)}, {lng.toFixed(4)}</span>
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100 text-[9px] font-black uppercase tracking-wider">
+                                                                        <AlertCircle size={10} /> Not Pinned
+                                                                    </span>
+                                                                );
+                                                            })()}
                                                         </div>
                                                         <div className="text-right">
                                                             <span className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-1 block">Live Occupancy</span>

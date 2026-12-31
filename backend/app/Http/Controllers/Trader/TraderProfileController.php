@@ -287,18 +287,32 @@ class TraderProfileController extends Controller
         // Remove null / empty strings so we don't accidentally blank out fields
         $payload = array_filter($payload, fn($v) => !is_null($v) && $v !== '');
 
-        // ── Auto-inherit market coordinates for ALL traders ──────────────────
-        // If a trader has no coordinates of their own, copy them from
-        // their assigned market so they appear in location-based searches.
-        $resolvedMarketId = $payload['market_id'] ?? $validated['market_id'] ?? $trader->market_id;
-        $traderHasCoords  = ($trader->latitude && $trader->longitude)
-                          || isset($payload['latitude']) || isset($validated['latitude']);
+        // ── Enforce Stall Location Ownership Rules ───────────────────────────
+        // Independent traders can freely pin and update their own stall location.
+        // Managed traders use coordinates set by the county admin when allocating
+        // their market stall and cannot override them here.
+        $effectiveStallType = $payload['stall_type'] ?? $trader->stall_type;
+        $resolvedMarketId   = $payload['market_id'] ?? $validated['market_id'] ?? $trader->market_id;
 
-        if (!$traderHasCoords && $resolvedMarketId) {
-            $market = \App\Models\Market::find($resolvedMarketId);
-            if ($market && $market->latitude && $market->longitude) {
-                $payload['latitude']  = $market->latitude;
-                $payload['longitude'] = $market->longitude;
+        if ($effectiveStallType === 'managed') {
+            unset($payload['latitude'], $payload['longitude']);
+            if ($resolvedMarketId) {
+                $market = \App\Models\Market::find($resolvedMarketId);
+                if ($market && $market->latitude && $market->longitude) {
+                    $payload['latitude']  = $market->latitude;
+                    $payload['longitude'] = $market->longitude;
+                }
+            }
+        } else {
+            // Independent trader: inherit market coordinates only if they have none yet
+            $traderHasCoords = ($trader->latitude && $trader->longitude)
+                             || isset($payload['latitude']) || isset($validated['latitude']);
+            if (!$traderHasCoords && $resolvedMarketId) {
+                $market = \App\Models\Market::find($resolvedMarketId);
+                if ($market && $market->latitude && $market->longitude) {
+                    $payload['latitude']  = $market->latitude;
+                    $payload['longitude'] = $market->longitude;
+                }
             }
         }
         // ─────────────────────────────────────────────────────────────────────

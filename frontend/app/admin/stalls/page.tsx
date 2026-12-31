@@ -64,10 +64,29 @@ export default function AdminStallsPage() {
     });
     const markets = marketsData?.data || [];
 
-    // Auto-select first market
+    // Read optional ?market_id= query param (client-side to avoid Suspense requirement)
+    React.useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const param = new URLSearchParams(window.location.search).get('market_id');
+        if (param) {
+            const parsed = Number(param);
+            if (Number.isFinite(parsed) && parsed > 0) {
+                setSelectedMarketId(parsed);
+            }
+        }
+    }, []);
+
+    // Auto-select first market when no query param selected
     React.useEffect(() => {
         if (markets.length > 0 && !selectedMarketId) {
-            setSelectedMarketId(markets[0].id);
+            const param = typeof window !== 'undefined'
+                ? Number(new URLSearchParams(window.location.search).get('market_id'))
+                : NaN;
+            if (Number.isFinite(param) && param > 0 && markets.some(m => m.id === param)) {
+                setSelectedMarketId(param);
+            } else {
+                setSelectedMarketId(markets[0].id);
+            }
         }
     }, [markets, selectedMarketId]);
 

@@ -1284,24 +1284,46 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     const body = await parseBody(req);
     const authUser = getAuthUser(req, store);
     const trader = (authUser ? store.traders.find((t) => t.user_id === authUser.id) : null) ?? store.traders[0];
+    const market = store.markets.find((m) => m.id === Number(body.market_id ?? trader.market_id)) ?? trader.market ?? null;
+    const isManaged = path === '/trader/update' && trader.stall_type === 'managed';
     const updates = { ...body };
-    if (updates.latitude !== undefined && updates.latitude !== null && updates.latitude !== '') {
-      updates.latitude = Number(updates.latitude);
+
+    if (isManaged) {
+      // Managed traders cannot overwrite their own coordinates; lock them to the allocated market center
+      delete updates.latitude;
+      delete updates.longitude;
+      if (market && market.latitude !== undefined && market.longitude !== undefined) {
+        trader.latitude = Number(market.latitude);
+        trader.longitude = Number(market.longitude);
+      }
+    } else {
+      if (updates.latitude !== undefined && updates.latitude !== null && updates.latitude !== '') {
+        const lat = Number(updates.latitude);
+        if (Number.isFinite(lat)) updates.latitude = lat;
+        else delete updates.latitude;
+      } else if (updates.latitude === '' || updates.latitude === null) {
+        delete updates.latitude;
+      }
+      if (updates.longitude !== undefined && updates.longitude !== null && updates.longitude !== '') {
+        const lng = Number(updates.longitude);
+        if (Number.isFinite(lng)) updates.longitude = lng;
+        else delete updates.longitude;
+      } else if (updates.longitude === '' || updates.longitude === null) {
+        delete updates.longitude;
+      }
     }
-    if (updates.longitude !== undefined && updates.longitude !== null && updates.longitude !== '') {
-      updates.longitude = Number(updates.longitude);
-    }
+
     Object.assign(trader, updates);
-    const market = store.markets.find((m) => m.id === trader.market_id) ?? trader.market ?? null;
+    const resolvedMarket = store.markets.find((m) => m.id === trader.market_id) ?? market ?? null;
     const stall = store.stalls.find((s) => s.id === trader.stall_id) ?? trader.stall ?? null;
     const user = store.users.find((u) => u.id === trader.user_id) ?? trader.user ?? null;
     // Keep nested product.trader references in sync so delivery fee calculations use updated coordinates immediately
     store.products.forEach((p) => {
       if (p.trader_id === trader.id) {
-        p.trader = { ...trader, market, stall };
+        p.trader = { ...trader, market: resolvedMarket, stall };
       }
     });
-    return ok({ ...trader, market, stall, user }, 'Trader profile updated');
+    return ok({ ...trader, market: resolvedMarket, stall, user }, 'Trader profile updated');
   }
   if ((path === '/trader/stats' || path === '/trader/analytics/stats') && method === 'GET') {
     return ok({
@@ -1447,16 +1469,109 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
   if (path === '/admin/map-data' && method === 'GET') return ok({ markets: store.markets, stalls: store.stalls, traders: store.traders });
   if (path === '/admin/stalls') {
-    if (method === 'GET') return ok(store.stalls);
+    if (method === 'GET') {
+      const marketFilter = sp.get('market_id');
+      const filtered = marketFilter
+        ? store.stalls.filter((s) => String(s.market_id) === String(marketFilter))
+        : store.stalls;
+      const enriched = filtered.map((s) => {
+        const trader = store.traders.find((t) => t.stall_id === s.id) ?? null;
+        return {
+          ...s,
+          current_trader: trader
+            ? {
+                id: trader.id,
+                business_name: trader.business_name,
+                stall_type: trader.stall_type,
+                verification_status: trader.verification_status,
+                user: store.users.find((u) => u.id === trader.user_id) ?? null,
+              }
+            : null,
+        };
+      });
+      return ok(enriched);
+    }
     const body = await parseBody(req);
     const item = { id: store.nextId++, status: 'available', block: 'A', zone: 'A', monthly_fee: 1500, daily_fee: 70, weekly_fee: 400, ...body };
+    if (item.market_id !== undefined) item.market_id = Number(item.market_id);
     store.stalls.push(item);
     return ok(item, 'Stall created', 201);
   }
-  if (path === '/admin/markets') {
-    if (method === 'GET') return ok(store.markets);
+  const adminMarketIdMatch = path.match(/^\/admin\/markets\/(\d+)$/);
+  if (adminMarketIdMatch && (method === 'PUT' || method === 'PATCH' || method === 'POST' || method === 'DELETE')) {
+    const marketId = Number(adminMarketIdMatch[1]);
+    const idx = store.markets.findIndex((m) => m.id === marketId);
+    if (idx === -1) return fail('Market not found', 404);
+    if (method === 'DELETE') {
+      store.markets.splice(idx, 1);
+      return ok(null, 'Market deleted');
+    }
     const body = await parseBody(req);
-    const item = { id: store.nextId++, is_active: true, stalls_count: 0, traders_count: 0, ...body };
+    const market = store.markets[idx];
+    const prevLat = Number(market.latitude);
+    const prevLng = Number(market.longitude);
+
+    const parsedLat = body.latitude !== undefined && body.latitude !== null && body.latitude !== '' ? Number(body.latitude) : undefined;
+    const parsedLng = body.longitude !== undefined && body.longitude !== null && body.longitude !== '' ? Number(body.longitude) : undefined;
+
+    if (body.name !== undefined) market.name = body.name;
+    if (body.county !== undefined) market.county = body.county;
+    if (body.location !== undefined) market.location = body.location;
+    if (body.estate !== undefined) market.estate = body.estate;
+    if (body.default_monthly_fee !== undefined) market.default_monthly_fee = Number(body.default_monthly_fee);
+    if (body.center_id !== undefined && body.center_id !== '') market.center_id = Number(body.center_id);
+    if (body.is_active !== undefined) market.is_active = body.is_active === true || body.is_active === 'true' || body.is_active === '1';
+    if (parsedLat !== undefined && Number.isFinite(parsedLat)) market.latitude = parsedLat;
+    if (parsedLng !== undefined && Number.isFinite(parsedLng)) market.longitude = parsedLng;
+
+    const coordsChanged =
+      parsedLat !== undefined && Number.isFinite(parsedLat) &&
+      parsedLng !== undefined && Number.isFinite(parsedLng) &&
+      (parsedLat !== prevLat || parsedLng !== prevLng);
+
+    if (coordsChanged) {
+      store.traders.forEach((t) => {
+        if (t.market_id === market.id && t.stall_type === 'managed') {
+          t.latitude = parsedLat!;
+          t.longitude = parsedLng!;
+          t.market = market;
+          store.products.forEach((p) => {
+            if (p.trader_id === t.id) {
+              p.trader = { ...t, market, stall: store.stalls.find((s) => s.id === t.stall_id) ?? t.stall ?? null };
+            }
+          });
+        }
+      });
+    }
+
+    return ok(market, 'Market updated');
+  }
+  if (path === '/admin/markets') {
+    if (method === 'GET') {
+      const enrichedMarkets = store.markets.map((m) => {
+        const marketStalls = store.stalls.filter((s) => s.market_id === m.id);
+        return {
+          ...m,
+          stalls_count: marketStalls.length,
+          occupied_stalls_count: marketStalls.filter((s) => s.status === 'occupied').length,
+        };
+      });
+      return ok(enrichedMarkets);
+    }
+    const body = await parseBody(req);
+    const parsedLat = body.latitude !== undefined && body.latitude !== null && body.latitude !== '' ? Number(body.latitude) : null;
+    const parsedLng = body.longitude !== undefined && body.longitude !== null && body.longitude !== '' ? Number(body.longitude) : null;
+    const item = {
+      id: store.nextId++,
+      is_active: body.is_active === undefined ? true : (body.is_active === true || body.is_active === 'true' || body.is_active === '1'),
+      stalls_count: 0,
+      occupied_stalls_count: 0,
+      traders_count: 0,
+      ...body,
+      latitude: parsedLat !== null && Number.isFinite(parsedLat) ? parsedLat : null,
+      longitude: parsedLng !== null && Number.isFinite(parsedLng) ? parsedLng : null,
+      default_monthly_fee: Number(body.default_monthly_fee || 0),
+    };
     store.markets.push(item);
     return ok(item, 'Market created', 201);
   }

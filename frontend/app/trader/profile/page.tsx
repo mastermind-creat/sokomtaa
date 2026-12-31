@@ -8,7 +8,7 @@ import {
     Camera, Store, Clock, Phone, Upload, User,
     Key, Save, Eye, EyeOff, Loader2, ShieldCheck,
     FileText, ChevronRight, AlertCircle, CheckCircle2,
-    BadgeCheck, XCircle, ShoppingBag, Navigation2, MapPin
+    BadgeCheck, XCircle, ShoppingBag, Navigation2, MapPin, Lock
 } from 'lucide-react';
 import api from '@/lib/api';
 import { ApiResponse } from '@/types';
@@ -193,6 +193,7 @@ interface LocationSectionProps {
     hasUnsavedLocation?: boolean;
     isSavingLocation?: boolean;
     showDirectSave?: boolean;
+    isManaged?: boolean;
     onCoordsChange: (lat: number, lng: number) => void;
     onSaveLocation?: () => void;
 }
@@ -213,6 +214,7 @@ function LocationSection({
     hasUnsavedLocation = false,
     isSavingLocation = false,
     showDirectSave = false,
+    isManaged = false,
     onCoordsChange,
     onSaveLocation,
 }: LocationSectionProps) {
@@ -293,31 +295,36 @@ function LocationSection({
         toast.success('Pin moved to entered coordinates');
     };
 
-    const sourceBadge = hasCoords
-        ? isMatchingMarket
-            ? { label: 'Market Default', className: 'bg-amber-100 text-amber-800 border-amber-200' }
-            : { label: 'Custom Stall Pin', className: 'bg-green-100 text-green-800 border-green-200' }
-        : hasMarketCoords
-            ? { label: 'Using Market Center', className: 'bg-amber-100 text-amber-800 border-amber-200' }
-            : { label: 'Not Pinned', className: 'bg-rose-100 text-rose-700 border-rose-200' };
+    const sourceBadge = isManaged
+        ? { label: 'Admin Allocated', className: 'bg-blue-100 text-blue-800 border-blue-200' }
+        : hasCoords
+            ? isMatchingMarket
+                ? { label: 'Market Default', className: 'bg-amber-100 text-amber-800 border-amber-200' }
+                : { label: 'Custom Stall Pin', className: 'bg-green-100 text-green-800 border-green-200' }
+            : hasMarketCoords
+                ? { label: 'Using Market Center', className: 'bg-amber-100 text-amber-800 border-amber-200' }
+                : { label: 'Not Pinned', className: 'bg-rose-100 text-rose-700 border-rose-200' };
 
     return (
         <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-6 sm:p-8 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <h3 className="text-lg font-black text-green-950 flex items-center gap-2.5">
-                        <MapPin className="text-brand-600 shrink-0" /> Your Stall Location
+                        {isManaged ? <Lock className="text-blue-600 shrink-0" size={20} /> : <MapPin className="text-brand-600 shrink-0" />} Your Stall Location
                     </h3>
                     <p className="text-xs sm:text-sm text-gray-500 font-medium mt-1.5 leading-relaxed max-w-xl">
-                        Your pinned location is used to calculate accurate delivery fees and help customers &amp; riders find your exact stall.
+                        {isManaged
+                            ? 'Your stall sits inside a county-managed market. Its GPS coordinates are locked to the market location assigned by the admin when allocating your stall.'
+                            : 'Your pinned location is used to calculate accurate delivery fees and help customers & riders find your exact stall.'}
                     </p>
                 </div>
-                <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border shrink-0 ${sourceBadge.className}`}>
+                <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border shrink-0 flex items-center gap-1.5 ${sourceBadge.className}`}>
+                    {isManaged && <Lock size={11} />}
                     {sourceBadge.label}
                 </span>
             </div>
 
-            {/* Interactive Map Picker */}
+            {/* Interactive Map Picker (read-only for managed traders) */}
             <StallLocationPickerMap
                 latitude={effectiveLat}
                 longitude={effectiveLng}
@@ -325,130 +332,147 @@ function LocationSection({
                 marketLongitude={parsedMarketLng}
                 marketName={marketName}
                 stallLabel={stallLabel || 'Your Stall'}
-                interactive
-                onChange={(lat, lng) => {
+                interactive={!isManaged}
+                onChange={isManaged ? undefined : (lat, lng) => {
                     setLocError(null);
                     onCoordsChange(lat, lng);
                 }}
             />
 
             {/* Current coordinates readout */}
-            <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${hasCoords ? 'bg-green-50 border-green-100' : hasMarketCoords ? 'bg-amber-50 border-amber-100' : 'bg-rose-50 border-rose-100'}`}>
+            <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${isManaged ? 'bg-blue-50/70 border-blue-100' : hasCoords ? 'bg-green-50 border-green-100' : hasMarketCoords ? 'bg-amber-50 border-amber-100' : 'bg-rose-50 border-rose-100'}`}>
                 <div className="flex items-center gap-3 min-w-0">
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 ${hasCoords ? 'bg-brand-600' : hasMarketCoords ? 'bg-amber-500' : 'bg-rose-500'}`}>
-                        {hasCoords ? <CheckCircle2 size={20} /> : <MapPin size={20} />}
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 ${isManaged ? 'bg-blue-600' : hasCoords ? 'bg-brand-600' : hasMarketCoords ? 'bg-amber-500' : 'bg-rose-500'}`}>
+                        {isManaged ? <Lock size={18} /> : hasCoords ? <CheckCircle2 size={20} /> : <MapPin size={20} />}
                     </div>
                     <div className="min-w-0">
                         <p className="text-xs font-black text-green-950">
-                            {hasCoords ? 'Stall Coordinates Set' : hasMarketCoords ? 'Fallback to Market Coordinates' : 'No Location Pinned Yet'}
+                            {isManaged
+                                ? `Locked to ${marketName || 'Allocated Market'}`
+                                : hasCoords ? 'Stall Coordinates Set' : hasMarketCoords ? 'Fallback to Market Coordinates' : 'No Location Pinned Yet'}
                         </p>
                         <p className="text-[11px] font-mono text-gray-700 mt-0.5 truncate">
                             {effectiveLat !== null && effectiveLng !== null
                                 ? `${effectiveLat.toFixed(6)}, ${effectiveLng.toFixed(6)}`
-                                : 'Tap the map or detect GPS to set your pin'}
+                                : isManaged
+                                    ? 'Waiting for county admin to pin the market location'
+                                    : 'Tap the map or detect GPS to set your pin'}
                         </p>
                     </div>
                 </div>
-                <button
-                    type="button"
-                    onClick={() => setShowManual((v) => !v)}
-                    className="text-[11px] font-black uppercase tracking-wider text-brand-700 hover:text-brand-800 px-3 py-1.5 rounded-xl bg-white border border-gray-200 active:scale-95 transition-all"
-                >
-                    {showManual ? 'Hide Manual' : 'Edit Coords'}
-                </button>
-            </div>
-
-            {/* Manual lat/lng editor */}
-            {showManual && (
-                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                            <label htmlFor="stall-lat" className="text-[10px] font-black uppercase tracking-wider text-gray-500">Latitude</label>
-                            <input
-                                id="stall-lat"
-                                type="number"
-                                step="any"
-                                value={latInput}
-                                onChange={(e) => setLatInput(e.target.value)}
-                                placeholder="-1.287400"
-                                className="w-full h-11 px-3.5 bg-white border border-gray-200 rounded-xl font-mono text-sm font-bold focus:outline-none focus:border-brand-600"
-                            />
-                        </div>
-                        <div className="space-y-1">
-                            <label htmlFor="stall-lng" className="text-[10px] font-black uppercase tracking-wider text-gray-500">Longitude</label>
-                            <input
-                                id="stall-lng"
-                                type="number"
-                                step="any"
-                                value={lngInput}
-                                onChange={(e) => setLngInput(e.target.value)}
-                                placeholder="36.835800"
-                                className="w-full h-11 px-3.5 bg-white border border-gray-200 rounded-xl font-mono text-sm font-bold focus:outline-none focus:border-brand-600"
-                            />
-                        </div>
-                    </div>
+                {!isManaged && (
                     <button
                         type="button"
-                        onClick={applyManualCoords}
-                        className="h-10 px-4 bg-green-950 text-white rounded-xl text-[11px] font-black uppercase tracking-wider hover:bg-green-900 active:scale-95 transition-all"
+                        onClick={() => setShowManual((v) => !v)}
+                        className="text-[11px] font-black uppercase tracking-wider text-brand-700 hover:text-brand-800 px-3 py-1.5 rounded-xl bg-white border border-gray-200 active:scale-95 transition-all"
                     >
-                        Apply Coordinates
-                    </button>
-                </div>
-            )}
-
-            {/* Success flash */}
-            {justDetected && (
-                <div className="p-3 bg-brand-50 border border-brand-100 rounded-2xl text-xs sm:text-sm font-bold text-brand-700 flex items-center gap-2">
-                    <Navigation2 size={16} className="shrink-0" /> GPS pin detected! Save below to apply it to delivery fee calculations.
-                </div>
-            )}
-
-            {/* Error */}
-            {locError && (
-                <div className="p-3 bg-red-50 border border-red-100 rounded-2xl text-xs sm:text-sm font-bold text-red-700 flex items-center gap-2">
-                    <AlertCircle size={16} className="shrink-0" /> <span>{locError}</span>
-                </div>
-            )}
-
-            {/* Action buttons */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                    type="button"
-                    onClick={detect}
-                    disabled={isLocating}
-                    className="h-12 flex items-center justify-center gap-2.5 bg-brand-600 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg shadow-brand-200 hover:bg-brand-700 active:scale-95 transition-all disabled:opacity-60"
-                >
-                    {isLocating
-                        ? <><Loader2 size={17} className="animate-spin" /> Detecting GPS…</>
-                        : <><Navigation2 size={17} /> {hasCoords ? 'Use My Live GPS' : 'Detect My Location'}</>
-                    }
-                </button>
-
-                {hasMarketCoords && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            onCoordsChange(Number(parsedMarketLat!.toFixed(6)), Number(parsedMarketLng!.toFixed(6)));
-                            toast.success(`Pin snapped to ${marketName || 'market'} center`);
-                        }}
-                        className="h-12 flex items-center justify-center gap-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-2xl font-black text-xs uppercase tracking-wider hover:bg-amber-100 active:scale-95 transition-all"
-                    >
-                        <Store size={16} /> Use Market Center
+                        {showManual ? 'Hide Manual' : 'Edit Coords'}
                     </button>
                 )}
             </div>
 
-            {showDirectSave && hasUnsavedLocation && onSaveLocation && (
-                <button
-                    type="button"
-                    onClick={onSaveLocation}
-                    disabled={isSavingLocation}
-                    className="w-full h-12 flex items-center justify-center gap-2 bg-green-950 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg hover:bg-green-900 active:scale-95 transition-all disabled:opacity-60"
-                >
-                    {isSavingLocation ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-                    {isSavingLocation ? 'Saving Location…' : 'Save Stall Location'}
-                </button>
+            {isManaged ? (
+                <div className="p-4 rounded-2xl bg-blue-50 border border-blue-100 flex gap-3 items-start">
+                    <ShieldCheck size={18} className="text-blue-600 shrink-0 mt-0.5" />
+                    <p className="text-xs sm:text-sm text-blue-950 font-medium leading-relaxed">
+                        Only independent stall traders can move their own pin. If your market or stall coordinates need correction, please contact your county market administrator.
+                    </p>
+                </div>
+            ) : (
+                <>
+                    {/* Manual lat/lng editor */}
+                    {showManual && (
+                        <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div className="space-y-1">
+                                    <label htmlFor="stall-lat" className="text-[10px] font-black uppercase tracking-wider text-gray-500">Latitude</label>
+                                    <input
+                                        id="stall-lat"
+                                        type="number"
+                                        step="any"
+                                        value={latInput}
+                                        onChange={(e) => setLatInput(e.target.value)}
+                                        placeholder="-1.287400"
+                                        className="w-full h-11 px-3.5 bg-white border border-gray-200 rounded-xl font-mono text-sm font-bold focus:outline-none focus:border-brand-600"
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <label htmlFor="stall-lng" className="text-[10px] font-black uppercase tracking-wider text-gray-500">Longitude</label>
+                                    <input
+                                        id="stall-lng"
+                                        type="number"
+                                        step="any"
+                                        value={lngInput}
+                                        onChange={(e) => setLngInput(e.target.value)}
+                                        placeholder="36.835800"
+                                        className="w-full h-11 px-3.5 bg-white border border-gray-200 rounded-xl font-mono text-sm font-bold focus:outline-none focus:border-brand-600"
+                                    />
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={applyManualCoords}
+                                className="h-10 px-4 bg-green-950 text-white rounded-xl text-[11px] font-black uppercase tracking-wider hover:bg-green-900 active:scale-95 transition-all"
+                            >
+                                Apply Coordinates
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Success flash */}
+                    {justDetected && (
+                        <div className="p-3 bg-brand-50 border border-brand-100 rounded-2xl text-xs sm:text-sm font-bold text-brand-700 flex items-center gap-2">
+                            <Navigation2 size={16} className="shrink-0" /> GPS pin detected! Save below to apply it to delivery fee calculations.
+                        </div>
+                    )}
+
+                    {/* Error */}
+                    {locError && (
+                        <div className="p-3 bg-red-50 border border-red-100 rounded-2xl text-xs sm:text-sm font-bold text-red-700 flex items-center gap-2">
+                            <AlertCircle size={16} className="shrink-0" /> <span>{locError}</span>
+                        </div>
+                    )}
+
+                    {/* Action buttons */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button
+                            type="button"
+                            onClick={detect}
+                            disabled={isLocating}
+                            className="h-12 flex items-center justify-center gap-2.5 bg-brand-600 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg shadow-brand-200 hover:bg-brand-700 active:scale-95 transition-all disabled:opacity-60"
+                        >
+                            {isLocating
+                                ? <><Loader2 size={17} className="animate-spin" /> Detecting GPS…</>
+                                : <><Navigation2 size={17} /> {hasCoords ? 'Use My Live GPS' : 'Detect My Location'}</>
+                            }
+                        </button>
+
+                        {hasMarketCoords && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    onCoordsChange(Number(parsedMarketLat!.toFixed(6)), Number(parsedMarketLng!.toFixed(6)));
+                                    toast.success(`Pin snapped to ${marketName || 'market'} center`);
+                                }}
+                                className="h-12 flex items-center justify-center gap-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-2xl font-black text-xs uppercase tracking-wider hover:bg-amber-100 active:scale-95 transition-all"
+                            >
+                                <Store size={16} /> Use Market Center
+                            </button>
+                        )}
+                    </div>
+
+                    {showDirectSave && hasUnsavedLocation && onSaveLocation && (
+                        <button
+                            type="button"
+                            onClick={onSaveLocation}
+                            disabled={isSavingLocation}
+                            className="w-full h-12 flex items-center justify-center gap-2 bg-green-950 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg hover:bg-green-900 active:scale-95 transition-all disabled:opacity-60"
+                        >
+                            {isSavingLocation ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                            {isSavingLocation ? 'Saving Location…' : 'Save Stall Location'}
+                        </button>
+                    )}
+                </>
             )}
         </section>
     );
@@ -862,7 +886,7 @@ export default function TraderProfilePage() {
                                 </div>
                             </section>
 
-                            {/* Stall GPS Location Section — visible to ALL traders for precise delivery fee calculation */}
+                            {/* Stall GPS Location Section — interactive for independent traders, locked to market coords for managed traders */}
                             <LocationSection
                                 latitude={current.latitude ?? null}
                                 longitude={current.longitude ?? null}
@@ -870,6 +894,7 @@ export default function TraderProfilePage() {
                                 marketLongitude={current.market?.longitude ?? null}
                                 marketName={current.market?.name}
                                 stallLabel={current.business_name || (current.stall?.stall_number ? `Stall ${current.stall.stall_number}` : 'Your Stall')}
+                                isManaged={!isFirstTimeSetup && current.stall_type === 'managed'}
                                 hasUnsavedLocation={form.latitude !== undefined || form.longitude !== undefined}
                                 isSavingLocation={isUpdating}
                                 showDirectSave={!isFirstTimeSetup}

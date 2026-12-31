@@ -148,7 +148,22 @@ class MarketController extends Controller
             }
         }
 
+        $oldLat = $market->latitude;
+        $oldLng = $market->longitude;
         $market->update($data);
+
+        // Sync updated market coordinates to all managed traders in this market
+        if (
+            $market->latitude && $market->longitude &&
+            ($oldLat != $market->latitude || $oldLng != $market->longitude)
+        ) {
+            $market->traders()
+                ->where('stall_type', 'managed')
+                ->update([
+                    'latitude'  => $market->latitude,
+                    'longitude' => $market->longitude,
+                ]);
+        }
 
         return $this->success($market, 'Market updated successfully');
     }

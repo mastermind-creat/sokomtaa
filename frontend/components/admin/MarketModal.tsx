@@ -20,9 +20,26 @@ import {
     Map as MapIcon,
     Navigation
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Market } from '@/types';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
+
+const StallLocationPickerMap = dynamic(() => import('@/components/map/StallLocationPickerMap'), {
+    ssr: false,
+    loading: () => (
+        <div className="h-56 rounded-2xl bg-gray-100 border border-gray-200 animate-pulse flex items-center justify-center text-xs font-bold text-gray-400">
+            Loading map…
+        </div>
+    ),
+});
+
+function toCoord(val: string | number | null | undefined): number | null {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) && n !== 0 ? n : null;
+}
 
 const marketSchema = z.object({
     name: z.string().min(3, 'Market name is required (min 3 chars)'),
@@ -86,6 +103,41 @@ export const MarketModal: React.FC<MarketModalProps> = ({
 
     const selectedRegionId = watch('region_id');
     const selectedCountyId = watch('county_id');
+    const watchedLat = watch('latitude');
+    const watchedLng = watch('longitude');
+    const watchedName = watch('name');
+    const parsedLat = toCoord(watchedLat);
+    const parsedLng = toCoord(watchedLng);
+    const hasPinnedCoords = parsedLat !== null && parsedLng !== null;
+
+    const [isLocating, setIsLocating] = React.useState(false);
+
+    const handleDetectGps = () => {
+        if (!navigator.geolocation) {
+            toast.error('Your browser does not support GPS location.');
+            return;
+        }
+        setIsLocating(true);
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                const lat = Number(pos.coords.latitude.toFixed(6));
+                const lng = Number(pos.coords.longitude.toFixed(6));
+                setValue('latitude', String(lat), { shouldDirty: true });
+                setValue('longitude', String(lng), { shouldDirty: true });
+                setIsLocating(false);
+                toast.success('Market hub GPS pin detected.');
+            },
+            (err) => {
+                setIsLocating(false);
+                if (err.code === err.PERMISSION_DENIED) {
+                    toast.error('Location permission denied. Tap the map below to pin manually.');
+                } else {
+                    toast.error('Could not detect GPS. Tap the map below to place the pin.');
+                }
+            },
+            { timeout: 12000, maximumAge: 60000, enableHighAccuracy: true }
+        );
+    };
 
     // ── Queries ──
     const { data: regions } = useQuery<ApiResponse<Region[]>>({
@@ -368,29 +420,79 @@ export const MarketModal: React.FC<MarketModalProps> = ({
                                     {errors.estate && <p className="text-[10px] font-bold text-red-600 ml-1">{errors.estate.message}</p>}
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-4 pt-2">
-                                    {/* Latitude */}
-                                    <div className="space-y-1.5">
-                                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">
-                                            Latitude (Optional)
-                                        </label>
-                                        <input 
-                                            {...register('latitude')}
-                                            placeholder="-1.286389"
-                                            className="w-full h-12 px-4 bg-gray-50 border border-transparent rounded-xl text-sm font-bold focus:bg-white focus:border-brand-200 transition-all outline-none"
-                                        />
+                                {/* Interactive Market Location Pin */}
+                                <div className="space-y-3 p-4 bg-neutral-50 rounded-3xl border border-gray-100">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <p className="text-[10px] font-black text-green-950 uppercase tracking-widest">
+                                                Market Hub GPS Pin
+                                            </p>
+                                            <p className="text-[10px] font-medium text-text-muted mt-0.5">
+                                                Assigned automatically to all managed traders allocated stalls here.
+                                            </p>
+                                        </div>
+                                        <span className={cn(
+                                            "px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider border",
+                                            hasPinnedCoords
+                                                ? "bg-green-100 text-green-800 border-green-200"
+                                                : "bg-amber-100 text-amber-800 border-amber-200"
+                                        )}>
+                                            {hasPinnedCoords ? 'GPS Pinned' : 'Auto-geocode on save'}
+                                        </span>
                                     </div>
 
-                                    {/* Longitude */}
-                                    <div className="space-y-1.5">
-                                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">
-                                            Longitude (Optional)
-                                        </label>
-                                        <input 
-                                            {...register('longitude')}
-                                            placeholder="36.817223"
-                                            className="w-full h-12 px-4 bg-gray-50 border border-transparent rounded-xl text-sm font-bold focus:bg-white focus:border-brand-200 transition-all outline-none"
-                                        />
+                                    <StallLocationPickerMap
+                                        latitude={parsedLat}
+                                        longitude={parsedLng}
+                                        stallLabel={watchedName || 'Market Hub'}
+                                        interactive
+                                        heightClassName="h-56"
+                                        centerLabel="Market"
+                                        pinLegendLabel="Market Pin"
+                                        hintText="Tap anywhere on the map or drag the green pin to set the exact market hub location."
+                                        onChange={(lat, lng) => {
+                                            setValue('latitude', String(lat), { shouldDirty: true });
+                                            setValue('longitude', String(lng), { shouldDirty: true });
+                                        }}
+                                    />
+
+                                    <button
+                                        type="button"
+                                        onClick={handleDetectGps}
+                                        disabled={isLocating}
+                                        className="w-full h-11 bg-brand-600 hover:bg-brand-700 text-white rounded-xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-60"
+                                    >
+                                        {isLocating ? (
+                                            <><Loader2 size={14} className="animate-spin" /> Detecting GPS…</>
+                                        ) : (
+                                            <><Navigation size={14} /> Use My Live GPS</>
+                                        )}
+                                    </button>
+
+                                    <div className="grid grid-cols-2 gap-3">
+                                        {/* Latitude */}
+                                        <div className="space-y-1">
+                                            <label className="text-[9px] font-black text-text-muted uppercase tracking-widest ml-1">
+                                                Latitude
+                                            </label>
+                                            <input 
+                                                {...register('latitude')}
+                                                placeholder="-1.286389"
+                                                className="w-full h-11 px-3.5 bg-white border border-gray-200 rounded-xl text-xs font-mono font-bold focus:border-brand-400 transition-all outline-none"
+                                            />
+                                        </div>
+
+                                        {/* Longitude */}
+                                        <div className="space-y-1">
+                                            <label className="text-[9px] font-black text-text-muted uppercase tracking-widest ml-1">
+                                                Longitude
+                                            </label>
+                                            <input 
+                                                {...register('longitude')}
+                                                placeholder="36.817223"
+                                                className="w-full h-11 px-3.5 bg-white border border-gray-200 rounded-xl text-xs font-mono font-bold focus:border-brand-400 transition-all outline-none"
+                                            />
+                                        </div>
                                     </div>
                                 </div>
 

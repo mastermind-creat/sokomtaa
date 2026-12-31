@@ -50,7 +50,7 @@ class StallAllocationController extends Controller
             'notes' => 'nullable|string'
         ]);
 
-        $stall = \App\Models\Stall::findOrFail($validated['stall_id']);
+        $stall = \App\Models\Stall::with('market')->findOrFail($validated['stall_id']);
         if ($stall->status !== 'available') {
             return response()->json([
                 'success' => false,
@@ -78,7 +78,16 @@ class StallAllocationController extends Controller
             ]);
 
             $stall->update(['status' => 'occupied']);
-            $trader->update(['stall_id' => $validated['stall_id']]);
+            $traderUpdates = [
+                'stall_id'   => $validated['stall_id'],
+                'market_id'  => $stall->market_id,
+                'stall_type' => 'managed',
+            ];
+            if ($stall->market && $stall->market->latitude && $stall->market->longitude) {
+                $traderUpdates['latitude']  = $stall->market->latitude;
+                $traderUpdates['longitude'] = $stall->market->longitude;
+            }
+            $trader->update($traderUpdates);
         });
 
         return response()->json([
