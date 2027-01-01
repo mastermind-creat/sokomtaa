@@ -10,7 +10,7 @@ import { Market, Trader } from '@/types';
 import { useRouter } from 'next/navigation';
 import {
     Store, User, ArrowRight, Loader2, Navigation,
-    MapPin, List, X, SlidersHorizontal, Search
+    MapPin, List, X, SlidersHorizontal, Search, Clock
 } from 'lucide-react';
 
 import NearbyDiscoveryPanel from './NearbyDiscoveryPanel';
@@ -24,50 +24,107 @@ L.Icon.Default.mergeOptions({
 });
 
 // ─── Custom Icons ─────────────────────────────────────────────────────────────
-const createMarkerIcon = (type: 'market' | 'trader') => {
-    const bg = type === 'market' ? '#1B6B3A' : '#F5A623';
-    const svg = type === 'market'
-        ? `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="white" viewBox="0 0 24 24"><path d="M20 7H4l1-4h14l1 4zm-1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8h14zm-8 2v5h2v-5h-2z"/></svg>`
-        : `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="white" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>`;
-
+const createMarketIcon = () => {
+    const bg = '#1B6B3A';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="white" viewBox="0 0 24 24"><path d="M20 7H4l1-4h14l1 4zm-1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8h14zm-8 2v5h2v-5h-2z"/></svg>`;
     const html = `
         <div style="position:relative;display:flex;flex-direction:column;align-items:center;">
             <div style="
-                width:42px;height:42px;background:${bg};border-radius:14px;border:3px solid white;
-                box-shadow:0 4px 14px rgba(0,0,0,0.25);display:flex;align-items:center;justify-content:center;
+                width:40px;height:40px;background:${bg};border-radius:12px;border:3px solid white;
+                box-shadow:0 4px 14px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;
             ">${svg}</div>
             <div style="
-                width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;
-                border-top:9px solid ${bg};margin-top:-2px;
+                width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;
+                border-top:8px solid ${bg};margin-top:-2px;
             "></div>
         </div>`;
 
     return L.divIcon({
         html,
         className: 'bg-transparent border-none',
-        iconSize: [42, 56],
-        iconAnchor: [21, 56],
-        popupAnchor: [0, -58],
+        iconSize: [40, 48],
+        iconAnchor: [20, 48],
+        popupAnchor: [0, -50],
+    });
+};
+
+const createTraderIcon = (isActive: boolean, isIndependent: boolean) => {
+    const bg = isActive ? '#16A34A' : '#64748B';
+    const dotColor = isActive ? '#4ADE80' : '#CBD5E1';
+    const ring = isIndependent ? '#F5A623' : 'white';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="white" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>`;
+    const html = `
+        <div style="position:relative;display:flex;flex-direction:column;align-items:center;opacity:${isActive ? '1' : '0.88'};">
+            <span style="
+                position:absolute;top:-3px;right:-3px;width:12px;height:12px;border-radius:9999px;
+                background:${dotColor};border:2px solid white;box-shadow:0 1px 4px rgba(0,0,0,0.25);z-index:2;
+            "></span>
+            <div style="
+                width:34px;height:34px;background:${bg};border-radius:9999px;border:3px solid ${ring};
+                box-shadow:0 4px 12px rgba(0,0,0,0.24);display:flex;align-items:center;justify-content:center;
+            ">${svg}</div>
+            <div style="
+                width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;
+                border-top:7px solid ${bg};margin-top:-2px;
+            "></div>
+        </div>`;
+
+    return L.divIcon({
+        html,
+        className: 'bg-transparent border-none',
+        iconSize: [34, 42],
+        iconAnchor: [17, 42],
+        popupAnchor: [0, -44],
     });
 };
 
 const userIcon = L.divIcon({
     html: `<div style="
-        width:18px;height:18px;background:#3B82F6;border:3px solid white;border-radius:50%;
-        box-shadow:0 0 0 5px rgba(59,130,246,0.25);
+        width:18px;height:18px;background:#2563EB;border:3px solid white;border-radius:50%;
+        box-shadow:0 0 0 6px rgba(37,99,235,0.25);
     "></div>`,
     className: 'bg-transparent border-none',
     iconSize: [18, 18],
     iconAnchor: [9, 9],
 });
 
-// ─── Helper: fly map to position ─────────────────────────────────────────────
-function FlyToController({ target }: { target: [number, number] | null }) {
+// ─── Helper: fly map to position & zoom suited to radius ──────────────────────
+function zoomForRadius(radiusKm: number): number {
+    if (radiusKm <= 2) return 14;
+    if (radiusKm <= 5) return 13;
+    if (radiusKm <= 10) return 12;
+    if (radiusKm <= 25) return 11;
+    return 10;
+}
+
+function FlyToController({ target, radiusKm }: { target: [number, number] | null; radiusKm: number }) {
     const map = useMap();
     useEffect(() => {
-        if (target) map.flyTo(target, 13, { duration: 1.4 });
-    }, [map, target]);
+        if (target) {
+            map.flyTo(target, zoomForRadius(radiusKm), { duration: 1.0 });
+        }
+    }, [map, target, radiusKm]);
     return null;
+}
+
+// Slightly separate overlapping pins that share exact market coordinates
+function jitterOverlappingTraders(traders: NearbyTrader[]): Array<NearbyTrader & { pinLat: number; pinLng: number }> {
+    const seen = new Map<string, number>();
+    return traders.map((t) => {
+        const lat = Number(t.latitude);
+        const lng = Number(t.longitude);
+        const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+        const count = seen.get(key) ?? 0;
+        seen.set(key, count + 1);
+        if (count === 0) return { ...t, pinLat: lat, pinLng: lng };
+        const angle = (count * 137.5 * Math.PI) / 180;
+        const offset = 0.00055 * Math.ceil(count / 4);
+        return {
+            ...t,
+            pinLat: lat + Math.sin(angle) * offset,
+            pinLng: lng + Math.cos(angle) * offset,
+        };
+    });
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -77,32 +134,49 @@ interface NearbyData {
     markets: NearbyMarket[];
     traders: NearbyTrader[];
     radius_km: number;
+    active_traders_count?: number;
+    inactive_traders_count?: number;
     total: number;
 }
 
-const RADIUS_OPTIONS = [10, 25, 50, 100] as const;
+const RADIUS_OPTIONS = [2, 5, 10, 25, 50] as const;
 type RadiusKm = typeof RADIUS_OPTIONS[number];
+type StatusFilter = 'all' | 'active' | 'inactive';
+
+const DEFAULT_FALLBACK_CENTER: [number, number] = [-1.286389, 36.817223]; // Nairobi CBD
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function DiscoveryMap() {
     const router = useRouter();
     const [userLoc, setUserLoc] = useState<[number, number] | null>(null);
+    const [isFallbackLoc, setIsFallbackLoc] = useState(false);
     const [flyTarget, setFlyTarget] = useState<[number, number] | null>(null);
-    const [radiusKm, setRadiusKm] = useState<RadiusKm>(50);
+    const [radiusKm, setRadiusKm] = useState<RadiusKm>(5);
+    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
     const [showPanel, setShowPanel] = useState(false);
     const [showSlider, setShowSlider] = useState(false);
     const [locError, setLocError] = useState<string | null>(null);
-    const [isLocating, setIsLocating] = useState(true); // start as true — auto-request on mount
-    const [locPermissionDenied, setLocPermissionDenied] = useState(false);
-    const marketIcon = useMemo(() => createMarkerIcon('market'), []);
-    const traderIcon = useMemo(() => createMarkerIcon('trader'), []);
+    const [isLocating, setIsLocating] = useState(true);
+
+    const marketIcon = useMemo(() => createMarketIcon(), []);
+    const activeIndepIcon = useMemo(() => createTraderIcon(true, true), []);
+    const activeManagedIcon = useMemo(() => createTraderIcon(true, false), []);
+    const inactiveIndepIcon = useMemo(() => createTraderIcon(false, true), []);
+    const inactiveManagedIcon = useMemo(() => createTraderIcon(false, false), []);
     const sliderRef = useRef<HTMLDivElement>(null);
+
+    const applyFallbackLocation = useCallback((message?: string) => {
+        setUserLoc(DEFAULT_FALLBACK_CENTER);
+        setFlyTarget(DEFAULT_FALLBACK_CENTER);
+        setIsFallbackLoc(true);
+        setIsLocating(false);
+        if (message) setLocError(message);
+    }, []);
 
     // ── Auto-request geolocation on mount ────────────────────────────────────
     useEffect(() => {
         if (!navigator.geolocation) {
-            setIsLocating(false);
-            setLocError('Your browser does not support location services.');
+            applyFallbackLocation('Location unavailable — showing 5 km around Nairobi CBD. Search your area or tap Relocate.');
             return;
         }
         navigator.geolocation.getCurrentPosition(
@@ -110,20 +184,16 @@ export default function DiscoveryMap() {
                 const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
                 setUserLoc(coords);
                 setFlyTarget(coords);
+                setIsFallbackLoc(false);
+                setLocError(null);
                 setIsLocating(false);
             },
-            (err) => {
-                setIsLocating(false);
-                if (err.code === err.PERMISSION_DENIED) {
-                    setLocPermissionDenied(true);
-                } else {
-                    setLocError('Could not get your location. Use the search bar or click "Find Near Me".');
-                }
+            () => {
+                applyFallbackLocation('Showing traders within 5 km of Nairobi CBD. Allow location or search your area.');
             },
-            { timeout: 12000, maximumAge: 60000, enableHighAccuracy: true }
+            { timeout: 10000, maximumAge: 60000, enableHighAccuracy: true }
         );
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [applyFallbackLocation]);
 
     // ── Location Search Overrides (Nominatim) ─────────────────────────────────
     const [searchLocQuery, setSearchLocQuery] = useState('');
@@ -147,47 +217,42 @@ export default function DiscoveryMap() {
             } else {
                 setLocError('No locations found for that search query.');
             }
-        } catch (err) {
-            console.error('Location search failed', err);
+        } catch {
             setLocError('Failed to search location. Please try again.');
         } finally {
             setIsSearchingLoc(false);
         }
     };
 
-    // ── Nearby query — only fires when we have user location ─────────────────
+    // ── Nearby query (fires as soon as we have user or fallback coords) ───────
     const { data: nearbyData, isLoading: isLoadingNearby, isFetching } = useQuery<NearbyData>({
         queryKey: ['map-nearby', userLoc?.[0], userLoc?.[1], radiusKm],
         queryFn: async () => {
             const res = await api.get('/map/nearby', {
                 params: { lat: userLoc![0], lng: userLoc![1], radius: radiusKm }
             });
-            // Interceptor returns response.data → res is { status, data: NearbyData }
-            return res.data as NearbyData;
+            return (res?.data ?? res) as NearbyData;
         },
         enabled: !!userLoc,
-        staleTime: 1000 * 60 * 5, // 5 min
+        staleTime: 1000 * 60 * 2,
     });
 
-    // ── Fallback query — used before geolocation ──────────────────────────────
-    const { data: fallbackData } = useQuery({
-        queryKey: ['map-discover-fallback'],
-        queryFn: async () => {
-            const res = await api.get('/map/discover', { params: { needs_fallback: 'true' } });
-            // Interceptor returns response.data → res is { status, data: { markets, traders, fallback_location } }
-            return res.data as {
-                markets: NearbyMarket[];
-                traders: NearbyTrader[];
-                fallback_location?: { latitude: number; longitude: number } | null;
-            };
-        },
-        enabled: !userLoc,
-        staleTime: Infinity,
-    });
+    const markets: NearbyMarket[] = nearbyData?.markets ?? [];
+    const allTraders: NearbyTrader[] = useMemo(() => nearbyData?.traders ?? [], [nearbyData]);
 
-    const markets: NearbyMarket[] = nearbyData?.markets ?? fallbackData?.markets ?? [];
-    const traders: NearbyTrader[] = nearbyData?.traders ?? fallbackData?.traders ?? [];
-    const total = nearbyData?.total ?? (markets.length + traders.length);
+    const activeCount = useMemo(
+        () => allTraders.filter((t) => Boolean(t.is_currently_open ?? t.is_open)).length,
+        [allTraders]
+    );
+    const inactiveCount = allTraders.length - activeCount;
+
+    const filteredTraders = useMemo(() => {
+        if (statusFilter === 'active') return allTraders.filter((t) => Boolean(t.is_currently_open ?? t.is_open));
+        if (statusFilter === 'inactive') return allTraders.filter((t) => !Boolean(t.is_currently_open ?? t.is_open));
+        return allTraders;
+    }, [allTraders, statusFilter]);
+
+    const pinnedTraders = useMemo(() => jitterOverlappingTraders(filteredTraders), [filteredTraders]);
 
     // ── "Find Near Me" handler ────────────────────────────────────────────────
     const handleLocateMe = useCallback(() => {
@@ -197,21 +262,17 @@ export default function DiscoveryMap() {
         }
         setIsLocating(true);
         setLocError(null);
-        setLocPermissionDenied(false);
         navigator.geolocation.getCurrentPosition(
             (pos) => {
                 const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
                 setUserLoc(coords);
                 setFlyTarget(coords);
+                setIsFallbackLoc(false);
                 setIsLocating(false);
             },
-            (err) => {
+            () => {
                 setIsLocating(false);
-                if (err.code === err.PERMISSION_DENIED) {
-                    setLocPermissionDenied(true);
-                } else {
-                    setLocError('Could not get your location. Try again.');
-                }
+                setLocError('Could not access GPS. Check location permission or search your neighbourhood.');
             },
             { timeout: 12000, maximumAge: 60000, enableHighAccuracy: true }
         );
@@ -228,16 +289,14 @@ export default function DiscoveryMap() {
         return () => document.removeEventListener('mousedown', handleClick);
     }, []);
 
-    const initialCenter: [number, number] = fallbackData?.fallback_location
-        ? [fallbackData.fallback_location.latitude, fallbackData.fallback_location.longitude]
-        : [-1.286389, 36.817223]; // Nairobi CBD
+    const activeCenter: [number, number] = userLoc ?? DEFAULT_FALLBACK_CENTER;
 
     return (
-        <div className="relative w-full h-[calc(100vh-200px)] rounded-[2.5rem] overflow-hidden border border-gray-100 shadow-sm z-0 bg-gray-100">
+        <div className="relative w-full h-[calc(100vh-200px)] min-h-[520px] rounded-[2rem] md:rounded-[2.5rem] overflow-hidden border border-gray-100 shadow-sm z-0 bg-gray-100">
 
-            {/* ── Location Search Bar — top-left ── */}
-            <div className="absolute top-5 left-5 z-[1000] w-72 md:w-80">
-                <form onSubmit={handleLocSearch} className="relative flex items-center bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-gray-100 p-1">
+            {/* ── Top-Left: Search Bar + Status Filter Chips ── */}
+            <div className="absolute top-3 left-3 right-3 sm:right-auto sm:top-4 sm:left-4 z-[1000] sm:w-80 flex flex-col gap-2">
+                <form onSubmit={handleLocSearch} className="relative flex items-center bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-gray-100 p-1">
                     <input
                         type="text"
                         value={searchLocQuery}
@@ -245,25 +304,22 @@ export default function DiscoveryMap() {
                             setSearchLocQuery(e.target.value);
                             if (!e.target.value) setLocSuggestions([]);
                         }}
-                        placeholder="Tafuta mahali (e.g. Seme, Kisumu)..."
-                        className="flex-1 h-11 pl-4 pr-2 bg-transparent text-xs font-bold text-green-950 placeholder:text-text-muted outline-none"
+                        placeholder="Search area (e.g. Ngara, Kibera)..."
+                        className="flex-1 h-11 pl-3 pr-2 bg-transparent text-sm sm:text-xs font-semibold text-green-950 placeholder:text-text-muted outline-none min-w-0"
                     />
                     <button
                         type="submit"
                         disabled={isSearchingLoc}
+                        aria-label="Search location"
                         className="w-10 h-10 bg-brand-600 text-white rounded-xl flex items-center justify-center hover:bg-brand-700 active:scale-95 transition-all shrink-0"
                     >
-                        {isSearchingLoc ? (
-                            <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                            <Search size={16} />
-                        )}
+                        {isSearchingLoc ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
                     </button>
                 </form>
 
                 {/* Suggestions Dropdown */}
                 {locSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 mt-2 bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden max-h-60 overflow-y-auto z-[1010]">
+                    <div className="bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden max-h-56 overflow-y-auto">
                         {locSuggestions.map((item, idx) => (
                             <button
                                 key={idx}
@@ -271,6 +327,8 @@ export default function DiscoveryMap() {
                                     const coords: [number, number] = [Number(item.lat), Number(item.lon)];
                                     setUserLoc(coords);
                                     setFlyTarget(coords);
+                                    setIsFallbackLoc(false);
+                                    setLocError(null);
                                     setSearchLocQuery(item.display_name.split(',')[0]);
                                     setLocSuggestions([]);
                                 }}
@@ -281,7 +339,7 @@ export default function DiscoveryMap() {
                                     <span className="text-xs font-black text-green-950 truncate">
                                         {item.display_name.split(',')[0]}
                                     </span>
-                                    <span className="text-[9px] font-bold text-text-muted truncate">
+                                    <span className="text-[10px] font-medium text-text-muted truncate">
                                         {item.display_name.split(',').slice(1).join(',')}
                                     </span>
                                 </div>
@@ -289,11 +347,50 @@ export default function DiscoveryMap() {
                         ))}
                     </div>
                 )}
+
+                {/* Active / Inactive Filter Chips */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    <button
+                        type="button"
+                        onClick={() => setStatusFilter('all')}
+                        className={`px-3 py-2 rounded-xl text-[11px] font-black shadow-md border transition-all shrink-0 min-h-[38px] ${
+                            statusFilter === 'all'
+                                ? 'bg-green-950 text-white border-green-950'
+                                : 'bg-white/95 text-green-950 border-gray-100'
+                        }`}
+                    >
+                        All ({allTraders.length})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setStatusFilter('active')}
+                        className={`px-3 py-2 rounded-xl text-[11px] font-black shadow-md border transition-all flex items-center gap-1.5 shrink-0 min-h-[38px] ${
+                            statusFilter === 'active'
+                                ? 'bg-green-600 text-white border-green-600'
+                                : 'bg-white/95 text-green-700 border-gray-100'
+                        }`}
+                    >
+                        <span className={`w-2 h-2 rounded-full ${statusFilter === 'active' ? 'bg-white' : 'bg-green-500'}`} />
+                        Active ({activeCount})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setStatusFilter('inactive')}
+                        className={`px-3 py-2 rounded-xl text-[11px] font-black shadow-md border transition-all flex items-center gap-1.5 shrink-0 min-h-[38px] ${
+                            statusFilter === 'inactive'
+                                ? 'bg-slate-600 text-white border-slate-600'
+                                : 'bg-white/95 text-slate-600 border-gray-100'
+                        }`}
+                    >
+                        <span className={`w-2 h-2 rounded-full ${statusFilter === 'inactive' ? 'bg-white' : 'bg-slate-400'}`} />
+                        Closed ({inactiveCount})
+                    </button>
+                </div>
             </div>
 
             {/* ── Fetching Indicator ── */}
             {isFetching && userLoc && (
-                <div className="absolute top-5 left-1/2 -translate-x-1/2 z-[1000] bg-white/95 backdrop-blur-md px-5 py-2.5 rounded-full shadow-lg flex items-center gap-2.5 border border-gray-100 pointer-events-none">
+                <div className="hidden sm:flex absolute top-4 left-1/2 -translate-x-1/2 z-[1000] bg-white/95 backdrop-blur-md px-4 py-2 rounded-full shadow-lg items-center gap-2 border border-gray-100 pointer-events-none">
                     <Loader2 size={14} className="animate-spin text-brand-600" />
                     <span className="text-[10px] font-black uppercase tracking-widest text-green-950">
                         Scanning {radiusKm} km…
@@ -303,8 +400,8 @@ export default function DiscoveryMap() {
 
             {/* ── Map ── */}
             <MapContainer
-                center={initialCenter}
-                zoom={13}
+                center={activeCenter}
+                zoom={zoomForRadius(radiusKm)}
                 className="w-full h-full z-0"
                 zoomControl={false}
             >
@@ -314,21 +411,27 @@ export default function DiscoveryMap() {
                     maxZoom={19}
                 />
 
-                <FlyToController target={flyTarget} />
+                <FlyToController target={flyTarget} radiusKm={radiusKm} />
 
-                {/* User dot + radius circle */}
+                {/* User / Search Center dot + radius circle */}
                 {userLoc && (
                     <>
-                        <Marker position={userLoc} icon={userIcon} />
+                        <Marker position={userLoc} icon={userIcon}>
+                            <Popup className="custom-popup" closeButton={false}>
+                                <div className="px-2 py-1 text-xs font-black text-blue-700">
+                                    {isFallbackLoc ? 'Default center (Nairobi CBD)' : 'Your current position'} · {radiusKm} km radius
+                                </div>
+                            </Popup>
+                        </Marker>
                         <Circle
                             center={userLoc}
                             radius={radiusKm * 1000}
                             pathOptions={{
                                 color: '#1B6B3A',
                                 fillColor: '#1B6B3A',
-                                fillOpacity: 0.05,
-                                weight: 1.5,
-                                dashArray: '6 4',
+                                fillOpacity: 0.06,
+                                weight: 2,
+                                dashArray: '8 6',
                             }}
                         />
                     </>
@@ -343,7 +446,7 @@ export default function DiscoveryMap() {
                             icon={marketIcon}
                         >
                             <Popup className="custom-popup" closeButton={false}>
-                                <div className="p-1 w-[230px]">
+                                <div className="p-1 w-[235px]">
                                     <div className="flex items-center gap-3 mb-2">
                                         <div className="w-10 h-10 bg-brand-50 rounded-xl flex items-center justify-center text-brand-600 shrink-0">
                                             <Store size={20} />
@@ -352,17 +455,17 @@ export default function DiscoveryMap() {
                                             <h4 className="text-sm font-black text-green-950 uppercase leading-tight truncate">
                                                 {market.name}
                                             </h4>
-                                            <p className="text-[9px] font-bold text-brand-600 uppercase tracking-widest">
-                                                {market.active_stalls_count ?? 0} Traders
+                                            <p className="text-[10px] font-bold text-brand-600 uppercase tracking-wider">
+                                                {market.active_stalls_count ?? market.traders_count ?? 0} Stalls occupied
                                             </p>
                                         </div>
                                     </div>
-                                    <div className="flex items-center justify-between mb-3">
-                                        <p className="text-[10px] text-gray-500 flex items-center gap-1">
-                                            <MapPin size={10} /> {market.location}
+                                    <div className="flex items-center justify-between mb-3 gap-2">
+                                        <p className="text-[11px] text-gray-500 flex items-center gap-1 truncate">
+                                            <MapPin size={11} className="shrink-0" /> {market.location}
                                         </p>
                                         {market.distance_km !== undefined && (
-                                            <span className="text-[10px] font-black text-green-700 bg-green-50 px-2 py-0.5 rounded-full">
+                                            <span className="text-[10px] font-black text-green-700 bg-green-50 px-2 py-0.5 rounded-full shrink-0">
                                                 {market.distance_km < 1
                                                     ? `${Math.round(market.distance_km * 1000)} m`
                                                     : `${market.distance_km.toFixed(1)} km`}
@@ -371,7 +474,7 @@ export default function DiscoveryMap() {
                                     </div>
                                     <button
                                         onClick={() => router.push(`/resident/markets/${market.id}`)}
-                                        className="w-full h-10 bg-green-950 text-white rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-brand-600 transition-colors"
+                                        className="w-full h-11 bg-green-950 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-brand-600 transition-colors"
                                     >
                                         Enter Market <ArrowRight size={14} />
                                     </button>
@@ -381,27 +484,37 @@ export default function DiscoveryMap() {
                     ) : null
                 )}
 
-                {/* Independent trader markers */}
-                {traders.map((trader) =>
-                    trader.latitude && trader.longitude ? (
+                {/* All Registered Trader markers (Managed + Independent, Active vs Closed) */}
+                {pinnedTraders.map((trader) => {
+                    const isActive = Boolean(trader.is_currently_open ?? trader.is_open);
+                    const isIndependent = trader.stall_type === 'independent';
+                    const icon = isActive
+                        ? (isIndependent ? activeIndepIcon : activeManagedIcon)
+                        : (isIndependent ? inactiveIndepIcon : inactiveManagedIcon);
+
+                    return (
                         <Marker
                             key={`t-${trader.id}`}
-                            position={[Number(trader.latitude), Number(trader.longitude)]}
-                            icon={traderIcon}
+                            position={[trader.pinLat, trader.pinLng]}
+                            icon={icon}
                         >
                             <Popup className="custom-popup" closeButton={false}>
-                                <div className="p-1 w-[230px]">
+                                <div className="p-1 w-[245px]">
                                     <div className="flex items-center gap-3 mb-2">
-                                        <div className="w-10 h-10 bg-amber-50 rounded-xl overflow-hidden flex items-center justify-center">
+                                        <div className={`w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center shrink-0 ${
+                                            isActive ? 'bg-green-50 text-green-600' : 'bg-slate-100 text-slate-500'
+                                        }`}>
                                             {trader.avatar_url
                                                 ? <img src={trader.avatar_url} alt="" className="w-full h-full object-cover" />
-                                                : <User size={20} className="text-amber-500" />}
+                                                : <User size={20} />}
                                         </div>
                                         <div className="flex-1 min-w-0">
-                                            <div className="flex items-center gap-1.5 mb-0.5">
-                                                <span className={`w-1.5 h-1.5 rounded-full ${trader.is_currently_open ? 'bg-green-500' : 'bg-gray-300'}`} />
-                                                <span className="text-[8px] font-black text-text-muted uppercase tracking-widest">
-                                                    {trader.is_currently_open ? 'Open' : 'Closed'}
+                                            <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                                    isActive ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'
+                                                }`}>
+                                                    <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-green-500' : 'bg-slate-400'}`} />
+                                                    {isActive ? 'Active · Open' : 'Inactive · Closed'}
                                                 </span>
                                             </div>
                                             <h4 className="text-sm font-black text-green-950 leading-tight truncate">
@@ -409,131 +522,143 @@ export default function DiscoveryMap() {
                                             </h4>
                                         </div>
                                     </div>
+
+                                    <div className="text-[11px] text-gray-600 mb-2 space-y-1">
+                                        <p className="flex items-center gap-1.5 truncate font-medium">
+                                            <MapPin size={11} className="text-brand-600 shrink-0" />
+                                            {isIndependent
+                                                ? 'Independent Stall'
+                                                : `${trader.market?.name || 'Market'}${trader.stall?.stall_number ? ` · Stall ${trader.stall.stall_number}` : ''}`}
+                                        </p>
+                                        {trader.opening_time && trader.closing_time && (
+                                            <p className="flex items-center gap-1.5 text-gray-500">
+                                                <Clock size={11} className="shrink-0" />
+                                                Hours: {trader.opening_time} – {trader.closing_time}
+                                            </p>
+                                        )}
+                                    </div>
+
                                     <div className="flex items-center justify-between mb-3">
-                                        <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md">
+                                        <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">
                                             ★ {trader.average_rating || 'New'}
                                         </span>
                                         {trader.distance_km !== undefined && (
                                             <span className="text-[10px] font-black text-green-700 bg-green-50 px-2 py-0.5 rounded-full">
                                                 {trader.distance_km < 1
-                                                    ? `${Math.round(trader.distance_km * 1000)} m`
-                                                    : `${trader.distance_km.toFixed(1)} km`}
+                                                    ? `${Math.round(trader.distance_km * 1000)} m away`
+                                                    : `${trader.distance_km.toFixed(1)} km away`}
                                             </span>
                                         )}
                                     </div>
                                     <button
                                         onClick={() => router.push(`/trader/${trader.id}`)}
-                                        className="w-full h-10 bg-amber-500 text-white rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-amber-600 transition-colors"
+                                        className={`w-full h-11 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-colors ${
+                                            isActive ? 'bg-brand-600 hover:bg-brand-700' : 'bg-slate-600 hover:bg-slate-700'
+                                        }`}
                                     >
                                         Visit Shop <ArrowRight size={14} />
                                     </button>
                                 </div>
                             </Popup>
                         </Marker>
-                    ) : null
-                )}
+                    );
+                })}
             </MapContainer>
 
-            {/* ── Control Panel — top-right ── */}
-            <div className="absolute top-5 right-5 z-[1000] flex flex-col gap-2 items-end">
-
+            {/* ── Control Panel — top-right (stacks cleanly on mobile below search) ── */}
+            <div className="absolute top-[116px] sm:top-4 right-3 sm:right-4 z-[1000] flex flex-col gap-2 items-end">
                 {/* Find Near Me button */}
                 <button
                     onClick={handleLocateMe}
                     disabled={isLocating}
                     className={[
-                        'flex items-center gap-2.5 px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-widest shadow-xl transition-all active:scale-95',
-                        userLoc
+                        'flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-2xl text-[11px] font-black uppercase tracking-wider shadow-lg transition-all active:scale-95',
+                        userLoc && !isFallbackLoc
                             ? 'bg-brand-600 text-white hover:bg-brand-700'
                             : 'bg-green-950 text-white hover:bg-green-800',
                     ].join(' ')}
                 >
-                    {isLocating
-                        ? <Loader2 size={16} className="animate-spin" />
-                        : <Navigation size={16} />}
-                    {isLocating ? 'Locating…' : userLoc ? 'Relocate Me' : 'Find Near Me'}
+                    {isLocating ? <Loader2 size={15} className="animate-spin" /> : <Navigation size={15} />}
+                    <span className="hidden xs:inline">{isLocating ? 'Locating…' : isFallbackLoc ? 'Use My GPS' : 'Relocate'}</span>
                 </button>
 
                 {/* Radius picker */}
-                {userLoc && (
-                    <div ref={sliderRef} className="relative">
-                        <button
-                            onClick={() => setShowSlider(v => !v)}
-                            className="flex items-center gap-2 px-4 py-2.5 bg-white/95 backdrop-blur-md rounded-xl text-xs font-black text-green-950 shadow-lg border border-gray-100 hover:bg-white transition-all"
-                        >
-                            <SlidersHorizontal size={14} className="text-brand-600" />
-                            Radius: {radiusKm} km
-                        </button>
+                <div ref={sliderRef} className="relative">
+                    <button
+                        onClick={() => setShowSlider(v => !v)}
+                        className="flex items-center gap-1.5 px-3.5 py-2.5 min-h-[42px] bg-white/95 backdrop-blur-md rounded-xl text-[11px] font-black text-green-950 shadow-lg border border-gray-100 hover:bg-white transition-all"
+                    >
+                        <SlidersHorizontal size={14} className="text-brand-600" />
+                        {radiusKm} km
+                    </button>
 
-                        {showSlider && (
-                            <div className="absolute right-0 top-full mt-2 bg-white rounded-2xl shadow-2xl border border-gray-100 p-4 w-48">
-                                <p className="text-[9px] font-black text-text-muted uppercase tracking-widest mb-3">
-                                    Search Radius
-                                </p>
-                                <div className="flex flex-col gap-1.5">
-                                    {RADIUS_OPTIONS.map(r => (
-                                        <button
-                                            key={r}
-                                            onClick={() => { setRadiusKm(r); setShowSlider(false); }}
-                                            className={`w-full py-2.5 rounded-xl text-xs font-black transition-all ${radiusKm === r
+                    {showSlider && (
+                        <div className="absolute right-0 top-full mt-2 bg-white rounded-2xl shadow-2xl border border-gray-100 p-3 w-44">
+                            <p className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-2 px-1">
+                                Search Radius
+                            </p>
+                            <div className="flex flex-col gap-1">
+                                {RADIUS_OPTIONS.map(r => (
+                                    <button
+                                        key={r}
+                                        onClick={() => { setRadiusKm(r); setShowSlider(false); }}
+                                        className={`w-full py-2.5 rounded-xl text-xs font-black transition-all ${
+                                            radiusKm === r
                                                 ? 'bg-brand-600 text-white'
-                                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                                                }`}
-                                        >
-                                            {r} km
-                                        </button>
-                                    ))}
-                                </div>
+                                                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                        }`}
+                                    >
+                                        {r} km {r === 5 ? '(default)' : ''}
+                                    </button>
+                                ))}
                             </div>
-                        )}
-                    </div>
-                )}
+                        </div>
+                    )}
+                </div>
 
-                {/* Results count badge */}
-                {userLoc && !isLoadingNearby && (
-                    <div className="bg-white/95 backdrop-blur-md px-4 py-2 rounded-xl shadow-md border border-gray-100 text-[10px] font-black text-green-950 flex items-center gap-1.5">
-                        <MapPin size={11} className="text-brand-600" />
-                        {total} result{total !== 1 ? 's' : ''} found
+                {/* Live Trader Summary */}
+                {!isLoadingNearby && (
+                    <div className="bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-md border border-gray-100 text-[10px] font-black text-green-950">
+                        {filteredTraders.length} trader{filteredTraders.length !== 1 ? 's' : ''} · {markets.length} mkt{markets.length !== 1 ? 's' : ''}
                     </div>
                 )}
             </div>
 
-            {/* ── "View List" FAB — bottom-left ── */}
-            {userLoc && (
-                <button
-                    onClick={() => setShowPanel(true)}
-                    className="absolute bottom-8 left-5 z-[1000] flex items-center gap-2.5 px-5 py-3.5 bg-white rounded-2xl shadow-2xl border border-gray-100 text-xs font-black text-green-950 uppercase tracking-widest hover:bg-gray-50 active:scale-95 transition-all"
-                >
-                    <List size={16} className="text-brand-600" />
-                    List View
-                    {total > 0 && (
-                        <span className="w-5 h-5 bg-brand-600 text-white rounded-full text-[9px] flex items-center justify-center">
-                            {total > 99 ? '99+' : total}
-                        </span>
-                    )}
-                </button>
-            )}
+            {/* ── "List View" FAB — bottom-left ── */}
+            <button
+                onClick={() => setShowPanel(true)}
+                className="absolute bottom-4 left-3 sm:bottom-6 sm:left-4 z-[1000] flex items-center gap-2 px-4 py-3 min-h-[48px] bg-white rounded-2xl shadow-xl border border-gray-100 text-[11px] font-black text-green-950 uppercase tracking-wider hover:bg-gray-50 active:scale-95 transition-all"
+            >
+                <List size={16} className="text-brand-600" />
+                Traders List
+                <span className="min-w-[22px] h-[22px] px-1.5 bg-brand-600 text-white rounded-full text-[10px] flex items-center justify-center">
+                    {filteredTraders.length}
+                </span>
+            </button>
 
-            {/* ── Error Banner ── */}
+            {/* ── Error / Fallback Notice Banner ── */}
             {locError && (
-                <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-[1000] bg-red-600 text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 text-xs font-bold max-w-[320px] text-center">
+                <div className="absolute bottom-[74px] sm:bottom-6 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[1000] bg-green-950/95 text-white px-4 py-2.5 rounded-2xl shadow-xl flex items-center gap-3 text-[11px] font-semibold sm:max-w-[380px]">
                     <span className="flex-1">{locError}</span>
-                    <button onClick={() => setLocError(null)} className="shrink-0">
+                    <button onClick={() => setLocError(null)} className="shrink-0 p-1" aria-label="Dismiss message">
                         <X size={14} />
                     </button>
                 </div>
             )}
 
-            {/* ── Legend ── */}
-            <div className="absolute bottom-8 right-5 z-[1000] bg-white/90 backdrop-blur-md p-3 rounded-2xl border border-white shadow-xl flex items-center gap-4 text-[9px] font-black uppercase tracking-widest">
-                <span className="flex items-center gap-1.5 text-brand-700">
-                    <span className="w-3 h-3 rounded bg-brand-600 inline-block" /> Market
+            {/* ── Legend — bottom-right ── */}
+            <div className="absolute bottom-4 right-3 sm:bottom-6 sm:right-4 z-[1000] bg-white/95 backdrop-blur-md px-3 py-2 rounded-2xl border border-white shadow-xl flex items-center gap-3 text-[9px] font-black uppercase tracking-wider">
+                <span className="flex items-center gap-1 text-green-700">
+                    <span className="w-2.5 h-2.5 rounded-full bg-green-600 inline-block" /> Active
                 </span>
-                <span className="flex items-center gap-1.5 text-amber-700">
-                    <span className="w-3 h-3 rounded bg-amber-500 inline-block" /> Trader
+                <span className="flex items-center gap-1 text-slate-600">
+                    <span className="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block" /> Closed
                 </span>
-                <span className="flex items-center gap-1.5 text-blue-600">
-                    <span className="w-3 h-3 rounded-full bg-blue-500 inline-block" /> You
+                <span className="hidden sm:flex items-center gap-1 text-brand-700">
+                    <span className="w-2.5 h-2.5 rounded bg-brand-700 inline-block" /> Market
+                </span>
+                <span className="hidden sm:flex items-center gap-1 text-blue-600">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> You
                 </span>
             </div>
 
@@ -541,7 +666,7 @@ export default function DiscoveryMap() {
             <style jsx global>{`
                 .custom-popup .leaflet-popup-content-wrapper {
                     border-radius: 1.25rem;
-                    box-shadow: 0 10px 40px -5px rgba(0,0,0,0.15);
+                    box-shadow: 0 10px 40px -5px rgba(0,0,0,0.18);
                     padding: 4px;
                     border: 1px solid #f3f4f6;
                 }
@@ -552,8 +677,10 @@ export default function DiscoveryMap() {
             {/* ── Nearby Discovery Panel ── */}
             <NearbyDiscoveryPanel
                 markets={markets}
-                traders={traders}
+                traders={allTraders}
                 radiusKm={radiusKm}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
                 isOpen={showPanel}
                 onClose={() => setShowPanel(false)}
             />

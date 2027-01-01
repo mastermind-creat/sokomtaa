@@ -1,7 +1,36 @@
 {
+  "app/map/page.tsx -> @/components/map/DiscoveryMap": {
+    "id": "app/map/page.tsx -> @/components/map/DiscoveryMap",
+    "files": [
+      "static/css/_app-pages-browser_components_map_DiscoveryMap_tsx-_23471.css",
+      "static/chunks/_app-pages-browser_components_map_DiscoveryMap_tsx-_23471.js"
+    ]
+  },
+  "app/map/page.tsx -> @/components/map/MarketSchematicMap": {
+    "id": "app/map/page.tsx -> @/components/map/MarketSchematicMap",
+    "files": [
+      "static/chunks/_app-pages-browser_components_map_MarketSchematicMap_tsx.js"
+    ]
+  },
+  "app/market/map/page.tsx -> @/components/map/DiscoveryMap": {
+    "id": "app/market/map/page.tsx -> @/components/map/DiscoveryMap",
+    "files": [
+      "static/css/_app-pages-browser_components_map_DiscoveryMap_tsx-_23470.css",
+      "static/chunks/_app-pages-browser_components_map_DiscoveryMap_tsx-_23470.js"
+    ]
+  },
+  "app/resident/markets/page.tsx -> @/components/map/DiscoveryMap": {
+    "id": "app/resident/markets/page.tsx -> @/components/map/DiscoveryMap",
+    "files": [
+      "static/css/_app-pages-browser_components_map_DiscoveryMap_tsx-_23472.css",
+      "static/chunks/_app-pages-browser_components_map_DiscoveryMap_tsx-_23472.js"
+    ]
+  },
   "components/shared/BottomNav.tsx -> @/components/resident/CartFlow": {
     "id": "components/shared/BottomNav.tsx -> @/components/resident/CartFlow",
-    "files": []
+    "files": [
+      "static/chunks/_app-pages-browser_components_resident_CartFlow_tsx.js"
+    ]
   },
   "components/shared/DashboardLayout.tsx -> @/components/admin/AdminSidebar": {
     "id": "components/shared/DashboardLayout.tsx -> @/components/admin/AdminSidebar",

@@ -1,7 +1,6 @@
 {
-  "/page": "app/page.js",
-  "/reservations/page": "app/reservations/page.js",
-  "/delivery/dashboard/page": "app/delivery/dashboard/page.js",
-  "/delivery/kyc/page": "app/delivery/kyc/page.js",
-  "/admin/delivery-settings/page": "app/admin/delivery-settings/page.js"
+  "/api/[...path]/route": "app/api/[...path]/route.js",
+  "/map/page": "app/map/page.js",
+  "/market/map/page": "app/market/map/page.js",
+  "/resident/markets/page": "app/resident/markets/page.js"
 }

@@ -129,21 +129,27 @@ class TraderController extends Controller
     public function nearby(Request $request): JsonResponse
     {
         $request->validate([
-            'lat' => 'required|numeric',
-            'lng' => 'required|numeric',
-            'radius' => 'nullable|numeric|min:1|max:100' // km
+            'lat'    => 'required|numeric|between:-90,90',
+            'lng'    => 'required|numeric|between:-180,180',
+            'radius' => 'nullable|numeric|min:0.5|max:100', // km
         ]);
 
-        $lat = $request->lat;
-        $lng = $request->lng;
-        $radius = $request->radius ?? 5.0; // Default 5km
+        $lat    = (float) $request->lat;
+        $lng    = (float) $request->lng;
+        $radius = (float) ($request->radius ?? 5.0); // Default 5km
 
-        // Haversine formula to find independent traders within radius
-        // Uses Trader lat/lng first, falls back to Market lat/lng
-        $traders = Trader::where('verification_status', 'verified')
-            ->selectRaw("traders.*, ROUND(( 6371 * acos( cos( radians(?) ) * cos( radians( COALESCE(traders.latitude, markets.latitude) ) ) * cos( radians( COALESCE(traders.longitude, markets.longitude) ) - radians(?) ) + sin( radians(?) ) * sin( radians( COALESCE(traders.latitude, markets.latitude) ) ) ) ), 2) AS distance_km", [$lat, $lng, $lat])
-            ->join('markets', 'traders.market_id', '=', 'markets.id')
-            ->having('distance_km', '<=', $radius)
+        $haversine = '( 6371 * acos( cos( radians(?) ) * cos( radians( COALESCE(traders.latitude, markets.latitude) ) ) * cos( radians( COALESCE(traders.longitude, markets.longitude) ) - radians(?) ) + sin( radians(?) ) * sin( radians( COALESCE(traders.latitude, markets.latitude) ) ) ) )';
+
+        // Include all registered traders whose user is active; trader coords win, falling back to market coords
+        $traders = Trader::query()
+            ->leftJoin('markets', 'traders.market_id', '=', 'markets.id')
+            ->whereHas('user', function ($q) {
+                $q->where('is_active', true);
+            })
+            ->whereRaw('COALESCE(traders.latitude, markets.latitude) IS NOT NULL')
+            ->whereRaw('COALESCE(traders.longitude, markets.longitude) IS NOT NULL')
+            ->selectRaw("traders.*, ROUND({$haversine}, 2) AS distance_km", [$lat, $lng, $lat])
+            ->whereRaw("{$haversine} <= (? + 0)", [$lat, $lng, $lat, $radius])
             ->orderBy('distance_km')
             ->with(['market', 'stall'])
             ->get();

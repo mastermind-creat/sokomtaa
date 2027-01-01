@@ -313,8 +313,8 @@ function createInitialStore(): MockStore {
       longitude: 36.7845,
       avatar_url: null,
       banner_url: '/images/hero-market.png',
-      is_open: true,
-      is_currently_open: true,
+      is_open: false,
+      is_currently_open: false,
       opening_time: '07:00',
       closing_time: '18:00',
       average_rating: 4.6,
@@ -350,6 +350,87 @@ function createInitialStore(): MockStore {
       products_count: 2,
       market: markets[2],
       stall: stalls[6],
+    },
+    {
+      id: 5,
+      user_id: 2,
+      stall_id: null,
+      market_id: 1,
+      business_name: 'Mama Asha Mboga Kiosk',
+      business_name_sw: 'Kibanda cha Mama Asha',
+      description: 'Independent roadside fresh greens, tomatoes, potatoes, and ripe bananas in Ngara.',
+      mpesa_number: '0726778899',
+      permit_number: 'NRB-2025-1310',
+      verification_status: 'verified',
+      stall_type: 'independent',
+      latitude: -1.275,
+      longitude: 36.826,
+      avatar_url: null,
+      banner_url: '/images/hero-market.png',
+      is_open: true,
+      is_currently_open: true,
+      opening_time: '06:00',
+      closing_time: '20:00',
+      average_rating: 4.8,
+      total_reviews: 27,
+      profile_views: 214,
+      products_count: 4,
+      market: markets[0],
+      stall: null,
+    },
+    {
+      id: 6,
+      user_id: 2,
+      stall_id: null,
+      market_id: 1,
+      business_name: 'South B Spices & Tea',
+      business_name_sw: 'Viungo vya South B',
+      description: 'Independent neighbourhood kiosk selling pilau masala, ginger, garlic, and Kenyan tea.',
+      mpesa_number: '0727889900',
+      permit_number: 'NRB-2025-1402',
+      verification_status: 'verified',
+      stall_type: 'independent',
+      latitude: -1.3065,
+      longitude: 36.834,
+      avatar_url: null,
+      banner_url: '/images/hero-market.png',
+      is_open: false,
+      is_currently_open: false,
+      opening_time: '08:00',
+      closing_time: '19:00',
+      average_rating: 4.5,
+      total_reviews: 12,
+      profile_views: 98,
+      products_count: 2,
+      market: markets[0],
+      stall: null,
+    },
+    {
+      id: 7,
+      user_id: 2,
+      stall_id: null,
+      market_id: 1,
+      business_name: 'Ruaka Farm Direct',
+      business_name_sw: 'Mazao ya Ruaka',
+      description: 'Organic vegetables and dairy directly from Ruaka farms (outside 5 km CBD radius).',
+      mpesa_number: '0728990011',
+      permit_number: 'NRB-2025-1505',
+      verification_status: 'verified',
+      stall_type: 'independent',
+      latitude: -1.209,
+      longitude: 36.7805,
+      avatar_url: null,
+      banner_url: '/images/hero-market.png',
+      is_open: true,
+      is_currently_open: true,
+      opening_time: '06:30',
+      closing_time: '18:30',
+      average_rating: 4.7,
+      total_reviews: 15,
+      profile_views: 132,
+      products_count: 3,
+      market: markets[0],
+      stall: null,
     },
   ];
 
@@ -1326,13 +1407,119 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   if ((path === '/map/discover' || path === '/map/nearby') && method === 'GET') {
-    return ok({ markets: store.markets, traders: store.traders, stalls: store.stalls });
+    const latParam = sp.get('lat');
+    const lngParam = sp.get('lng');
+    const radiusParam = sp.get('radius');
+    const radius = radiusParam !== null && radiusParam !== '' && Number.isFinite(Number(radiusParam))
+      ? Math.max(0.5, Number(radiusParam))
+      : 5;
+    const hasCoords = latParam !== null && lngParam !== null && Number.isFinite(Number(latParam)) && Number.isFinite(Number(lngParam));
+    const userLat = hasCoords ? Number(latParam) : null;
+    const userLng = hasCoords ? Number(lngParam) : null;
+
+    const enrichTrader = (t: any) => {
+      const mkt = store.markets.find((m) => m.id === t.market_id) ?? t.market ?? null;
+      const stl = t.stall_id ? store.stalls.find((s) => s.id === t.stall_id) ?? t.stall ?? null : null;
+      const hasCustom = t.latitude !== null && t.latitude !== undefined && t.longitude !== null && t.longitude !== undefined;
+      const effLat = hasCustom ? Number(t.latitude) : mkt?.latitude !== undefined ? Number(mkt.latitude) : null;
+      const effLng = hasCustom ? Number(t.longitude) : mkt?.longitude !== undefined ? Number(mkt.longitude) : null;
+      const distance_km =
+        userLat !== null && userLng !== null && effLat !== null && effLng !== null
+          ? haversineKm(userLat, userLng, effLat, effLng)
+          : undefined;
+      const isActive = Boolean(t.is_currently_open ?? t.is_open);
+      return {
+        ...t,
+        latitude: effLat,
+        longitude: effLng,
+        location_source: hasCustom ? 'custom' : effLat !== null ? 'market' : 'none',
+        is_currently_open: isActive,
+        market: mkt,
+        stall: stl,
+        ...(distance_km !== undefined ? { distance_km } : {}),
+      };
+    };
+
+    const enrichMarket = (m: any) => {
+      const effLat = Number(m.latitude);
+      const effLng = Number(m.longitude);
+      const distance_km =
+        userLat !== null && userLng !== null && Number.isFinite(effLat) && Number.isFinite(effLng)
+          ? haversineKm(userLat, userLng, effLat, effLng)
+          : undefined;
+      return {
+        ...m,
+        ...(distance_km !== undefined ? { distance_km } : {}),
+      };
+    };
+
+    let markets = store.markets.filter((m) => m.is_active !== false && m.latitude && m.longitude).map(enrichMarket);
+    let traders = store.traders.map(enrichTrader).filter((t) => t.latitude !== null && t.longitude !== null);
+
+    if (path === '/map/nearby' && hasCoords) {
+      markets = markets.filter((m) => (m.distance_km ?? Infinity) <= radius).sort((a, b) => (a.distance_km ?? 0) - (b.distance_km ?? 0));
+      traders = traders.filter((t) => (t.distance_km ?? Infinity) <= radius).sort((a, b) => (a.distance_km ?? 0) - (b.distance_km ?? 0));
+    }
+
+    const active_traders_count = traders.filter((t) => t.is_currently_open).length;
+    const inactive_traders_count = traders.length - active_traders_count;
+
+    const fallbackMarket = store.markets[0];
+    const fallback_location = sp.get('needs_fallback') === 'true'
+      ? {
+          latitude: fallbackMarket ? Number(fallbackMarket.latitude) : -1.286389,
+          longitude: fallbackMarket ? Number(fallbackMarket.longitude) : 36.817223,
+        }
+      : null;
+
+    return ok({
+      markets,
+      traders,
+      stalls: store.stalls,
+      ...(hasCoords ? { user_location: { latitude: userLat, longitude: userLng }, radius_km: radius } : {}),
+      active_traders_count,
+      inactive_traders_count,
+      total: markets.length + traders.length,
+      fallback_location,
+    });
   }
 
   if (path === '/traders/featured' && method === 'GET') return ok(store.traders);
   if ((path === '/traders/nearby' || path === '/traders/search') && method === 'GET') {
     const q = (sp.get('q') || '').toLowerCase();
-    return ok(q ? store.traders.filter((t) => t.business_name.toLowerCase().includes(q)) : store.traders);
+    const latParam = sp.get('lat');
+    const lngParam = sp.get('lng');
+    const radiusParam = sp.get('radius');
+    const radius = radiusParam !== null && radiusParam !== '' && Number.isFinite(Number(radiusParam))
+      ? Math.max(0.5, Number(radiusParam))
+      : 5;
+    const hasCoords = latParam !== null && lngParam !== null && Number.isFinite(Number(latParam)) && Number.isFinite(Number(lngParam));
+
+    let list = store.traders.map((t) => {
+      const mkt = store.markets.find((m) => m.id === t.market_id) ?? t.market ?? null;
+      const effLat = t.latitude !== null && t.latitude !== undefined ? Number(t.latitude) : Number(mkt?.latitude);
+      const effLng = t.longitude !== null && t.longitude !== undefined ? Number(t.longitude) : Number(mkt?.longitude);
+      const distance_km =
+        hasCoords && Number.isFinite(effLat) && Number.isFinite(effLng)
+          ? haversineKm(Number(latParam), Number(lngParam), effLat, effLng)
+          : undefined;
+      return {
+        ...t,
+        latitude: Number.isFinite(effLat) ? effLat : null,
+        longitude: Number.isFinite(effLng) ? effLng : null,
+        is_currently_open: Boolean(t.is_currently_open ?? t.is_open),
+        market: mkt,
+        ...(distance_km !== undefined ? { distance_km } : {}),
+      };
+    });
+
+    if (q) list = list.filter((t) => t.business_name.toLowerCase().includes(q));
+    if (hasCoords) {
+      list = list
+        .filter((t) => (t.distance_km ?? Infinity) <= radius)
+        .sort((a, b) => (a.distance_km ?? 0) - (b.distance_km ?? 0));
+    }
+    return ok(list);
   }
   const traderPublicMatch = path.match(/^\/traders\/(\d+)(\/(products|reviews))?$/);
   if (traderPublicMatch && method === 'GET') {

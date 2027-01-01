@@ -6,40 +6,30 @@
       "static/css/app/layout.css",
       "static/chunks/app/layout.js"
     ],
-    "/page": [
+    "/map/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/page.js"
+      "static/chunks/app/map/page.js"
     ],
-    "/reservations/page": [
+    "/api/[...path]/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/reservations/page.js"
+      "static/chunks/app/api/[...path]/route.js"
     ],
-    "/delivery/layout": [
+    "/market/map/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/delivery/layout.js"
+      "static/chunks/app/market/map/page.js"
     ],
-    "/delivery/dashboard/page": [
+    "/resident/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/delivery/dashboard/page.js"
+      "static/chunks/app/resident/layout.js"
     ],
-    "/delivery/kyc/page": [
+    "/resident/markets/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/delivery/kyc/page.js"
-    ],
-    "/admin/layout": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/admin/layout.js"
-    ],
-    "/admin/delivery-settings/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/admin/delivery-settings/page.js"
+      "static/chunks/app/resident/markets/page.js"
     ]
   }
 }
