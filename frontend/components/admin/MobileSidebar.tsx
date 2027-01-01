@@ -24,7 +24,8 @@ import {
     Star,
     Bell,
     Activity,
-    Truck
+    Truck,
+    Megaphone
 } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -139,6 +140,7 @@ export default function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
             title: 'Commerce',
             items: [
                 { icon: Ticket, label: 'Fees', path: '/admin/fees' },
+                { icon: Megaphone, label: 'Monetization & Ads', path: '/admin/monetization' },
                 { icon: CreditCard, label: 'Payment History', path: '/admin/payments' },
                 { icon: ShoppingBag, label: 'Reservations', path: '/admin/reservations' },
                 { icon: Truck, label: 'Delivery Settings', path: '/admin/delivery-settings' },

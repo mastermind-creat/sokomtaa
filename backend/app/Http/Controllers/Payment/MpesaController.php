@@ -140,7 +140,12 @@ class MpesaController extends Controller
             if (!$user->trader || (int) $product->trader_id !== (int) $user->trader->id) {
                 return $this->error('Unauthorized. This product does not belong to you.', 'UNAUTHORIZED', 403);
             }
-            $amount  = 20.00;
+            $defaultAdPlan = \App\Models\MonetizationPlan::where('type', 'product_ad')
+                ->where('is_active', true)
+                ->orderByDesc('is_popular')
+                ->orderBy('price_kes')
+                ->first();
+            $amount  = $defaultAdPlan ? (float) $defaultAdPlan->price_kes : 50.00;
             $ref     = 'BOOST-' . $product->id;
 
         } else {

@@ -102,7 +102,7 @@ export default function ProductListPage() {
     React.useEffect(() => {
         if (status === 'completed' && boostingId) {
             queryClient.invalidateQueries({ queryKey: ['my-products'] });
-            alert('Product boosted successfully! It will now appear at the top for the next 24 hours.');
+            alert('Product promotion activated! It is now featured according to your active ad plan.');
             setBoostingId(null);
         }
     }, [status, boostingId, queryClient]);

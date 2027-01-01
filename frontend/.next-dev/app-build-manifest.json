@@ -1,5 +1,10 @@
 {
   "pages": {
+    "/api/[...path]/route": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/api/[...path]/route.js"
+    ],
     "/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
@@ -11,45 +16,35 @@
       "static/chunks/main-app.js",
       "static/chunks/app/page.js"
     ],
-    "/(auth)/login/page": [
+    "/resident/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/login/page.js"
+      "static/chunks/app/resident/layout.js"
     ],
-    "/(auth)/register/page": [
+    "/resident/search/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/register/page.js"
+      "static/chunks/app/resident/search/page.js"
     ],
-    "/(auth)/forgot-password/page": [
+    "/trader/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/forgot-password/page.js"
+      "static/chunks/app/trader/layout.js"
     ],
-    "/(auth)/verify/page": [
+    "/trader/promotions/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/verify/page.js"
+      "static/chunks/app/trader/promotions/page.js"
     ],
-    "/(auth)/verify-email/page": [
+    "/admin/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/verify-email/page.js"
+      "static/chunks/app/admin/layout.js"
     ],
-    "/(auth)/verify-email/confirm/page": [
+    "/admin/monetization/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/verify-email/confirm/page.js"
-    ],
-    "/(auth)/complete-profile/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/complete-profile/page.js"
-    ],
-    "/(auth)/social-callback/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/social-callback/page.js"
+      "static/chunks/app/admin/monetization/page.js"
     ]
   }
 }

@@ -163,6 +163,8 @@ export interface Trader {
     total_reviews: number;
     profile_views: number;
     is_currently_open?: boolean;
+    has_storefront_priority?: boolean;
+    has_verified_badge?: boolean;
     products_count?: number;
     user?: User;
     stall?: Stall;
@@ -188,6 +190,8 @@ export interface Product {
     image_url?: string | null;
     is_active: boolean;
     is_boosted?: boolean;
+    is_sponsored_ad?: boolean;
+    is_featured_storefront?: boolean;
     total_reservations: number;
     ai_insight?: string | null;
     category?: Category;

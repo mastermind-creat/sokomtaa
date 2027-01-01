@@ -20,6 +20,18 @@ import {
   suggestStopOrder,
   validateBands,
 } from '@/lib/deliveryEngine';
+import {
+  MonetizationAuditLog,
+  MonetizationCampaign,
+  MonetizationPlan,
+  createSeedMonetizationPlans,
+  getActiveProductAdIds,
+  getActiveStorefrontTraderIds,
+  getActiveVerifiedBadgeTraderIds,
+  isCampaignLive,
+  refreshExpiredCampaigns,
+  validatePlanInput,
+} from '@/lib/monetizationEngine';
 
 type Role = 'resident' | 'trader' | 'admin' | 'delivery';
 
@@ -54,6 +66,9 @@ interface MockStore {
   deliveryDropPoints: DeliveryDropPoint[];
   riderProfiles: RiderProfile[];
   deliveryTransactions: any[];
+  monetizationPlans: MonetizationPlan[];
+  monetizationCampaigns: MonetizationCampaign[];
+  monetizationAuditLogs: MonetizationAuditLog[];
   maintenanceMode: boolean;
   nextId: number;
 }
@@ -972,6 +987,134 @@ function createInitialStore(): MockStore {
     },
   ];
 
+  const monetizationPlans = createSeedMonetizationPlans(() => nowIso());
+  const firstTrader = traders[0];
+  const secondTrader = traders[1] ?? traders[0];
+  const firstProduct = products[0];
+  const secondProduct = products[1] ?? products[0];
+
+  const monetizationCampaigns: MonetizationCampaign[] = [
+    ...(firstTrader && firstProduct ? [{
+      id: 1,
+      trader_id: firstTrader.id,
+      user_id: firstTrader.user_id,
+      product_id: firstProduct.id,
+      category_id: firstProduct.category_id,
+      plan_id: 2,
+      plan_type: 'product_ad' as const,
+      plan_name: '24-Hour Sponsored Ad',
+      title: firstProduct.name,
+      tagline: 'Fresh harvest picked this morning — reserve before it sells out.',
+      cta_label: 'Reserve now',
+      amount_paid_kes: 50,
+      payment_method: 'mpesa' as const,
+      payment_ref: 'QKL9A2M1X0',
+      status: 'active' as const,
+      starts_at: nowIso(-2 * 3600 * 1000),
+      ends_at: nowIso(22 * 3600 * 1000),
+      impressions: 342,
+      clicks: 48,
+      conversions: 9,
+      quota_total: null,
+      quota_used: 0,
+      created_at: nowIso(-2 * 3600 * 1000),
+      updated_at: nowIso(-10 * 60 * 1000),
+    }] : []),
+    ...(secondTrader && secondProduct ? [{
+      id: 2,
+      trader_id: secondTrader.id,
+      user_id: secondTrader.user_id,
+      product_id: secondProduct.id,
+      category_id: secondProduct.category_id,
+      plan_id: 3,
+      plan_type: 'product_ad' as const,
+      plan_name: '3-Day Market Push',
+      title: secondProduct.name,
+      tagline: 'Bulk & household packs available for pickup or Niletee delivery.',
+      cta_label: 'View deal',
+      amount_paid_kes: 120,
+      payment_method: 'wallet' as const,
+      payment_ref: 'WAL-AD-DEMO02',
+      status: 'active' as const,
+      starts_at: nowIso(-12 * 3600 * 1000),
+      ends_at: nowIso(60 * 3600 * 1000),
+      impressions: 618,
+      clicks: 79,
+      conversions: 16,
+      quota_total: null,
+      quota_used: 0,
+      created_at: nowIso(-12 * 3600 * 1000),
+      updated_at: nowIso(-30 * 60 * 1000),
+    }] : []),
+    ...(firstTrader ? [{
+      id: 3,
+      trader_id: firstTrader.id,
+      user_id: firstTrader.user_id,
+      product_id: null,
+      category_id: null,
+      plan_id: 4,
+      plan_type: 'storefront_priority' as const,
+      plan_name: 'Storefront Priority (7 Days)',
+      title: firstTrader.business_name,
+      tagline: 'Featured storefront — top placement in browse & search',
+      cta_label: null,
+      amount_paid_kes: 150,
+      payment_method: 'mpesa' as const,
+      payment_ref: 'QKL7T5R8P2',
+      status: 'active' as const,
+      starts_at: nowIso(-24 * 3600 * 1000),
+      ends_at: nowIso(144 * 3600 * 1000),
+      impressions: 1280,
+      clicks: 164,
+      conversions: 24,
+      quota_total: null,
+      quota_used: 0,
+      created_at: nowIso(-24 * 3600 * 1000),
+      updated_at: nowIso(-24 * 3600 * 1000),
+    }] : []),
+    ...(secondTrader ? [{
+      id: 4,
+      trader_id: secondTrader.id,
+      user_id: secondTrader.user_id,
+      product_id: null,
+      category_id: null,
+      plan_id: 6,
+      plan_type: 'verified_badge' as const,
+      plan_name: 'Verified Trust Badge',
+      title: secondTrader.business_name,
+      tagline: 'Verified neighbourhood stall',
+      cta_label: null,
+      amount_paid_kes: 200,
+      payment_method: 'mpesa' as const,
+      payment_ref: 'QKL4B8N2V1',
+      status: 'active' as const,
+      starts_at: nowIso(-5 * 86400 * 1000),
+      ends_at: nowIso(25 * 86400 * 1000),
+      impressions: 840,
+      clicks: 92,
+      conversions: 15,
+      quota_total: null,
+      quota_used: 0,
+      created_at: nowIso(-5 * 86400 * 1000),
+      updated_at: nowIso(-5 * 86400 * 1000),
+    }] : []),
+  ];
+
+  const monetizationAuditLogs: MonetizationAuditLog[] = [
+    {
+      id: 1,
+      admin_id: 1,
+      admin_name: 'County Admin',
+      action: 'plan_updated',
+      target_type: 'plan',
+      target_id: 2,
+      target_label: '24-Hour Sponsored Ad',
+      old_value: 'KES 20 / 24h',
+      new_value: 'KES 50 / 24h (active)',
+      created_at: nowIso(-3 * 86400 * 1000),
+    },
+  ];
+
   return {
     users,
     regions,
@@ -1003,6 +1146,9 @@ function createInitialStore(): MockStore {
     deliveryDropPoints,
     riderProfiles,
     deliveryTransactions: [],
+    monetizationPlans,
+    monetizationCampaigns,
+    monetizationAuditLogs,
     maintenanceMode: false,
     nextId: 100,
   };
@@ -1012,6 +1158,16 @@ const g = globalThis as unknown as { __sokoMockStore?: MockStore };
 function getStore(): MockStore {
   if (!g.__sokoMockStore) {
     g.__sokoMockStore = createInitialStore();
+  } else {
+    if (!g.__sokoMockStore.monetizationPlans) {
+      g.__sokoMockStore.monetizationPlans = createSeedMonetizationPlans(() => nowIso());
+    }
+    if (!g.__sokoMockStore.monetizationCampaigns) {
+      g.__sokoMockStore.monetizationCampaigns = [];
+    }
+    if (!g.__sokoMockStore.monetizationAuditLogs) {
+      g.__sokoMockStore.monetizationAuditLogs = [];
+    }
   }
   return g.__sokoMockStore;
 }
@@ -1465,14 +1621,54 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   if (path === '/recommendations' && method === 'GET') {
+    refreshExpiredCampaigns(store.monetizationCampaigns);
+    const adProductIds = getActiveProductAdIds(store.monetizationCampaigns);
+    const storefrontIds = getActiveStorefrontTraderIds(store.monetizationCampaigns);
+    const verifiedIds = getActiveVerifiedBadgeTraderIds(store.monetizationCampaigns);
+
+    const enrichProduct = (p: any) => ({
+      ...p,
+      is_boosted: Boolean(p.is_boosted || adProductIds.has(p.id) || storefrontIds.has(p.trader_id)),
+      is_sponsored_ad: adProductIds.has(p.id),
+      is_featured_storefront: storefrontIds.has(p.trader_id),
+      trader: p.trader
+        ? {
+            ...p.trader,
+            has_storefront_priority: storefrontIds.has(p.trader_id),
+            has_verified_badge: verifiedIds.has(p.trader_id),
+          }
+        : p.trader,
+    });
+
+    const enrichedProducts = store.products.map(enrichProduct).sort((a, b) => {
+      const score = (x: any) => (x.is_sponsored_ad ? 4 : 0) + (x.is_featured_storefront ? 2 : 0) + (x.is_boosted ? 1 : 0);
+      return score(b) - score(a);
+    });
+
+    const enrichedTraders = [...store.traders]
+      .map((t) => ({
+        ...t,
+        has_storefront_priority: storefrontIds.has(t.id),
+        has_verified_badge: verifiedIds.has(t.id),
+      }))
+      .sort((a, b) => {
+        if (a.has_storefront_priority !== b.has_storefront_priority) return a.has_storefront_priority ? -1 : 1;
+        return b.average_rating - a.average_rating;
+      });
+
     return ok({
-      popular_products: store.products,
-      boosted_products: store.products.filter((p) => p.is_boosted),
-      top_traders: [...store.traders].sort((a, b) => b.average_rating - a.average_rating),
+      popular_products: enrichedProducts,
+      boosted_products: enrichedProducts.filter((p) => p.is_boosted),
+      top_traders: enrichedTraders,
     });
   }
 
   if (path === '/search' && method === 'GET') {
+    refreshExpiredCampaigns(store.monetizationCampaigns);
+    const adProductIds = getActiveProductAdIds(store.monetizationCampaigns);
+    const storefrontIds = getActiveStorefrontTraderIds(store.monetizationCampaigns);
+    const verifiedIds = getActiveVerifiedBadgeTraderIds(store.monetizationCampaigns);
+
     const q = (sp.get('q') || '').trim().toLowerCase();
     const cat = sp.get('category');
     let prods = store.products;
@@ -1498,11 +1694,41 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
           (t.description || '').toLowerCase().includes(q)
       );
     }
+
+    const rankProduct = (p: any) =>
+      (adProductIds.has(p.id) ? 4 : 0) +
+      (storefrontIds.has(p.trader_id) ? 2 : 0) +
+      (p.is_boosted ? 1 : 0);
+
+    const enrichedProds = prods
+      .map((p) => ({
+        ...p,
+        is_boosted: Boolean(p.is_boosted || adProductIds.has(p.id) || storefrontIds.has(p.trader_id)),
+        is_sponsored_ad: adProductIds.has(p.id),
+        is_featured_storefront: storefrontIds.has(p.trader_id),
+        trader: p.trader
+          ? {
+              ...p.trader,
+              has_storefront_priority: storefrontIds.has(p.trader_id),
+              has_verified_badge: verifiedIds.has(p.trader_id),
+            }
+          : p.trader,
+      }))
+      .sort((a, b) => rankProduct(b) - rankProduct(a));
+
+    const enrichedTraders = traders
+      .map((t) => ({
+        ...t,
+        has_storefront_priority: storefrontIds.has(t.id),
+        has_verified_badge: verifiedIds.has(t.id),
+      }))
+      .sort((a, b) => (b.has_storefront_priority ? 1 : 0) - (a.has_storefront_priority ? 1 : 0));
+
     const results = [
-      ...prods.map((p) => ({ ...p, search_type: 'product' })),
-      ...traders.map((t) => ({ ...t, search_type: 'trader' })),
+      ...enrichedProds.map((p) => ({ ...p, search_type: 'product' })),
+      ...enrichedTraders.map((t) => ({ ...t, search_type: 'trader' })),
     ];
-    return ok({ results, products: prods, traders, total: results.length });
+    return ok({ results, products: enrichedProds, traders: enrichedTraders, total: results.length });
   }
 
   if ((path === '/map/discover' || path === '/map/nearby') && method === 'GET') {
@@ -2165,6 +2391,59 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     if (auth.error) return auth.error;
     if (path.endsWith('/stkpush') && method === 'POST') {
       const body = await parseBody(req);
+      if (body.type === 'product_boost') {
+        const targetId = Number(body.target_id);
+        const product = store.products.find((p) => p.id === targetId);
+        if (!product) return fail('Product not found.', 404);
+        const traderIds = getUserTraderIds(store, auth.user.id);
+        if (auth.user.role !== 'admin' && !traderIds.has(product.trader_id)) {
+          return fail('Forbidden: you can only boost your own products.', 403);
+        }
+        // Always derive price & duration from server-side active plan
+        const activeAdPlan =
+          store.monetizationPlans.find((pl) => pl.type === 'product_ad' && pl.is_active && pl.is_popular) ??
+          store.monetizationPlans.find((pl) => pl.type === 'product_ad' && pl.is_active);
+        const serverAmount = activeAdPlan ? activeAdPlan.price_kes : 50;
+        const durationHours = activeAdPlan ? activeAdPlan.duration_hours : 24;
+        const nowMs = Date.now();
+        product.is_boosted = true;
+        product.boosted_until = new Date(nowMs + durationHours * 3600 * 1000).toISOString();
+        const checkoutId = `ws_CO_${nowMs}`;
+        const camp: MonetizationCampaign = {
+          id: store.nextId++,
+          trader_id: product.trader_id,
+          user_id: auth.user.id,
+          product_id: product.id,
+          category_id: product.category_id,
+          plan_id: activeAdPlan?.id ?? 2,
+          plan_type: 'product_ad',
+          plan_name: activeAdPlan?.name ?? '24-Hour Sponsored Ad',
+          title: product.name,
+          tagline: product.description ? String(product.description).slice(0, 120) : 'Promoted product — reserve now.',
+          cta_label: 'Reserve now',
+          amount_paid_kes: serverAmount,
+          payment_method: 'mpesa',
+          payment_ref: checkoutId,
+          status: 'active',
+          starts_at: new Date(nowMs).toISOString(),
+          ends_at: product.boosted_until,
+          impressions: 0,
+          clicks: 0,
+          conversions: 0,
+          quota_total: null,
+          quota_used: 0,
+          created_at: new Date(nowMs).toISOString(),
+          updated_at: new Date(nowMs).toISOString(),
+        };
+        store.monetizationCampaigns.unshift(camp);
+        return ok({
+          checkout_request_id: checkoutId,
+          merchant_request_id: `MR-${nowMs}`,
+          amount: serverAmount,
+          duration_hours: durationHours,
+          response_description: `Ad boost activated for KES ${serverAmount} (${durationHours}h)`,
+        }, 'M-Pesa prompt sent (preview mode)');
+      }
       if (Array.isArray(body.target_ids)) {
         const targets = body.target_ids.map((id: unknown) => store.reservations.find((x) => x.id === Number(id)));
         if (targets.some((r) => !r)) return fail('One or more reservations were not found.', 404);
@@ -3539,6 +3818,361 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   if (path.startsWith('/admin/maintenance/')) {
     if (path.includes('toggle')) store.maintenanceMode = !store.maintenanceMode;
     return ok({ maintenance_mode: store.maintenanceMode }, 'Maintenance action completed');
+  }
+
+  // ── Public Monetization Plans & Sponsored Ads ──────────────────────────────
+  if (path === '/promotions/plans' && method === 'GET') {
+    const typeFilter = sp.get('type');
+    const active = store.monetizationPlans
+      .filter((pl) => pl.is_active && (!typeFilter || pl.type === typeFilter))
+      .sort((a, b) => a.sort_order - b.sort_order || a.price_kes - b.price_kes);
+    return ok(active);
+  }
+
+  if (path === '/promotions/ads' && method === 'GET') {
+    refreshExpiredCampaigns(store.monetizationCampaigns);
+    const catParam = sp.get('category_id');
+    const limitParam = Number(sp.get('limit') || 6);
+    const limit = Number.isFinite(limitParam) ? Math.max(1, Math.min(20, limitParam)) : 6;
+    const ads = store.monetizationCampaigns
+      .filter((c) => (c.plan_type === 'product_ad' || c.plan_type === 'category_spotlight') && isCampaignLive(c))
+      .filter((c) => !catParam || String(c.category_id) === String(catParam))
+      .slice(0, limit)
+      .map((c) => {
+        const product = c.product_id ? store.products.find((p) => p.id === c.product_id) ?? null : null;
+        const trader = store.traders.find((t) => t.id === c.trader_id) ?? null;
+        const market = trader ? store.markets.find((m) => m.id === trader.market_id) ?? null : null;
+        return {
+          ...c,
+          product,
+          trader: trader ? { id: trader.id, business_name: trader.business_name, market_id: trader.market_id, avatar_url: trader.avatar_url, average_rating: trader.average_rating, market } : null,
+        };
+      })
+      .filter((c) => c.product);
+    return ok(ads);
+  }
+
+  const adImpressionMatch = path.match(/^\/promotions\/ads\/(\d+)\/impression$/);
+  if (adImpressionMatch && method === 'POST') {
+    const c = store.monetizationCampaigns.find((x) => x.id === Number(adImpressionMatch[1]));
+    if (!c) return fail('Ad not found', 404);
+    if (c.status === 'active') c.impressions += 1;
+    return ok({ impressions: c.impressions });
+  }
+
+  const adClickMatch = path.match(/^\/promotions\/ads\/(\d+)\/click$/);
+  if (adClickMatch && method === 'POST') {
+    const c = store.monetizationCampaigns.find((x) => x.id === Number(adClickMatch[1]));
+    if (!c) return fail('Ad not found', 404);
+    if (c.status === 'active') c.clicks += 1;
+    return ok({ clicks: c.clicks });
+  }
+
+  // ── Trader Promotions Hub ──────────────────────────────────────────────────
+  if (path.startsWith('/trader/promotions')) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (auth.user.role !== 'trader' && auth.user.role !== 'admin') {
+      return fail('Forbidden: trader access required.', 403);
+    }
+    refreshExpiredCampaigns(store.monetizationCampaigns);
+    const trader = store.traders.find((t) => t.user_id === auth.user.id) ?? (auth.user.role === 'admin' ? store.traders[0] : null);
+
+    if (path === '/trader/promotions' && method === 'GET') {
+      if (!trader) {
+        return ok({ campaigns: [], wallet_balance: 0, storefront_priority_until: null, verified_badge_until: null, products: [] });
+      }
+      const campaigns = store.monetizationCampaigns
+        .filter((c) => c.trader_id === trader.id)
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        .map((c) => ({
+          ...c,
+          product: c.product_id ? store.products.find((p) => p.id === c.product_id) ?? null : null,
+        }));
+      const activeStorefront = store.monetizationCampaigns
+        .filter((c) => c.trader_id === trader.id && c.plan_type === 'storefront_priority' && isCampaignLive(c))
+        .sort((a, b) => new Date(b.ends_at).getTime() - new Date(a.ends_at).getTime())[0];
+      const activeBadge = store.monetizationCampaigns
+        .filter((c) => c.trader_id === trader.id && c.plan_type === 'verified_badge' && isCampaignLive(c))
+        .sort((a, b) => new Date(b.ends_at).getTime() - new Date(a.ends_at).getTime())[0];
+      const traderWallet = store.walletTransactions
+        .filter((tx) => tx.user_id === auth.user.id || tx.trader_id === trader.id)
+        .reduce((bal, tx) => (tx.type === 'credit' ? bal + Number(tx.amount || 0) : bal - Number(tx.amount || 0)), 1850);
+      const myProducts = store.products.filter((p) => p.trader_id === trader.id);
+
+      return ok({
+        campaigns,
+        wallet_balance: Math.max(0, Math.round(traderWallet * 100) / 100),
+        storefront_priority_until: activeStorefront?.ends_at ?? null,
+        verified_badge_until: activeBadge?.ends_at ?? null,
+        products: myProducts,
+      });
+    }
+
+    if (path === '/trader/promotions/purchase' && method === 'POST') {
+      if (!trader) return fail('Complete your stall profile before purchasing promotions.', 422);
+      const body = await parseBody(req);
+      const planId = Number(body.plan_id);
+      const plan = store.monetizationPlans.find((pl) => pl.id === planId && pl.is_active);
+      if (!plan) return fail('Selected promotion plan is not available.', 422);
+
+      // Ignore any client-supplied amount, price, status, or duration — server owns pricing.
+      const paymentMethod: 'mpesa' | 'wallet' = body.payment_method === 'wallet' ? 'wallet' : 'mpesa';
+      const tagline = typeof body.tagline === 'string' ? body.tagline.trim().slice(0, 140) : null;
+
+      let product: any = null;
+      if (plan.type === 'product_ad' || plan.type === 'category_spotlight') {
+        const pid = Number(body.product_id);
+        product = store.products.find((p) => p.id === pid);
+        if (!product) return fail('Select a valid product to promote.', 422);
+        if (auth.user.role !== 'admin' && product.trader_id !== trader.id) {
+          return fail('Forbidden: you can only promote products from your own stall.', 403);
+        }
+      }
+
+      if (paymentMethod === 'wallet') {
+        const currentBal = store.walletTransactions
+          .filter((tx) => tx.user_id === auth.user.id || tx.trader_id === trader.id)
+          .reduce((bal, tx) => (tx.type === 'credit' ? bal + Number(tx.amount || 0) : bal - Number(tx.amount || 0)), 1850);
+        if (currentBal < plan.price_kes) {
+          return fail(`Insufficient wallet balance (KES ${currentBal.toFixed(0)} available). Choose M-Pesa instead.`, 422);
+        }
+        store.walletTransactions.unshift({
+          id: store.nextId++,
+          user_id: auth.user.id,
+          trader_id: trader.id,
+          type: 'debit',
+          amount: plan.price_kes,
+          description: `Promotion: ${plan.name}${product ? ` (${product.name})` : ''}`,
+          status: 'completed',
+          created_at: nowIso(),
+        });
+      }
+
+      const nowMs = Date.now();
+      const endsAt = new Date(nowMs + plan.duration_hours * 3600 * 1000).toISOString();
+      const ref = paymentMethod === 'wallet'
+        ? `WAL-AD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+        : `MP-${nowMs.toString().slice(-8)}`;
+
+      const campaign: MonetizationCampaign = {
+        id: store.nextId++,
+        trader_id: trader.id,
+        user_id: auth.user.id,
+        product_id: product?.id ?? null,
+        category_id: product?.category_id ?? (body.category_id ? Number(body.category_id) : null),
+        plan_id: plan.id,
+        plan_type: plan.type,
+        plan_name: plan.name,
+        title: product ? product.name : trader.business_name,
+        tagline: tagline || (plan.type === 'product_ad' ? 'Promoted neighbourhood pick — reserve now.' : plan.description),
+        cta_label: product ? 'Reserve now' : null,
+        amount_paid_kes: plan.price_kes,
+        payment_method: paymentMethod,
+        payment_ref: ref,
+        status: 'active',
+        starts_at: new Date(nowMs).toISOString(),
+        ends_at: endsAt,
+        impressions: 0,
+        clicks: 0,
+        conversions: 0,
+        quota_total: plan.quota_units ?? null,
+        quota_used: plan.type === 'sms_blast' ? Math.min(plan.quota_units ?? 100, 100) : 0,
+        created_at: new Date(nowMs).toISOString(),
+        updated_at: new Date(nowMs).toISOString(),
+      };
+      store.monetizationCampaigns.unshift(campaign);
+
+      if (product && (plan.type === 'product_ad' || plan.type === 'category_spotlight')) {
+        product.is_boosted = true;
+        product.boosted_until = endsAt;
+      }
+
+      store.payments.unshift({
+        id: store.nextId++,
+        user_id: auth.user.id,
+        trader_id: trader.id,
+        type: 'product_boost',
+        amount: plan.price_kes,
+        mpesa_receipt_number: ref,
+        phone_number: body.phone || auth.user.phone || '',
+        status: 'completed',
+        paid_at: nowIso(),
+        created_at: nowIso(),
+      });
+
+      return ok({
+        campaign,
+        checkout_request_id: ref,
+        amount_charged_kes: plan.price_kes,
+      }, paymentMethod === 'wallet'
+        ? `${plan.name} activated using your wallet balance.`
+        : `M-Pesa prompt sent for KES ${plan.price_kes}. Your ${plan.name} is now live!`, 201);
+    }
+  }
+
+  // ── Admin Monetization Hub ─────────────────────────────────────────────────
+  if (path.startsWith('/admin/monetization')) {
+    const auth = requireAdmin(req, store);
+    if (auth.error) return auth.error;
+    refreshExpiredCampaigns(store.monetizationCampaigns);
+
+    if (path === '/admin/monetization' && method === 'GET') {
+      const campaigns = store.monetizationCampaigns
+        .map((c) => {
+          const trader = store.traders.find((t) => t.id === c.trader_id);
+          const product = c.product_id ? store.products.find((p) => p.id === c.product_id) : null;
+          return {
+            ...c,
+            trader_name: trader?.business_name ?? `Trader #${c.trader_id}`,
+            product_name: product?.name ?? null,
+          };
+        })
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+      const byType: Record<string, number> = {
+        product_ad: 0,
+        storefront_priority: 0,
+        verified_badge: 0,
+        sms_blast: 0,
+        category_spotlight: 0,
+      };
+      let totalPromoRev = 0;
+      for (const c of store.monetizationCampaigns) {
+        if (c.status !== 'pending_payment') {
+          const amt = Number(c.amount_paid_kes || 0);
+          totalPromoRev += amt;
+          byType[c.plan_type] = (byType[c.plan_type] || 0) + amt;
+        }
+      }
+      const serviceFeeRevenue = store.reservations
+        .filter((r) => ['paid', 'ready', 'completed'].includes(r.status))
+        .reduce((s, r) => s + Number(r.service_fee || 0), 0);
+
+      return ok({
+        plans: [...store.monetizationPlans].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id),
+        campaigns,
+        audit_logs: [...store.monetizationAuditLogs].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+        summary: {
+          total_revenue_kes: Math.round((totalPromoRev + serviceFeeRevenue) * 100) / 100,
+          promotions_revenue_kes: Math.round(totalPromoRev * 100) / 100,
+          service_fee_revenue_kes: Math.round(serviceFeeRevenue * 100) / 100,
+          active_campaigns: campaigns.filter((c) => c.status === 'active').length,
+          total_impressions: campaigns.reduce((s, c) => s + Number(c.impressions || 0), 0),
+          total_clicks: campaigns.reduce((s, c) => s + Number(c.clicks || 0), 0),
+          revenue_by_type: byType,
+        },
+      });
+    }
+
+    if (path === '/admin/monetization/plans' && method === 'POST') {
+      const body = await parseBody(req);
+      const parsed = validatePlanInput(body);
+      if (!parsed.ok) return fail(parsed.error, 422);
+      const nextSort = store.monetizationPlans.reduce((m, p) => Math.max(m, p.sort_order), 0) + 1;
+      const plan: MonetizationPlan = {
+        id: store.nextId++,
+        slug: parsed.value.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Math.random().toString(36).slice(2, 6),
+        ...parsed.value,
+        is_active: body.is_active !== false,
+        is_popular: Boolean(body.is_popular),
+        sort_order: nextSort,
+        updated_at: nowIso(),
+      };
+      store.monetizationPlans.push(plan);
+      store.monetizationAuditLogs.unshift({
+        id: store.nextId++,
+        admin_id: auth.user.id,
+        admin_name: auth.user.name || 'Admin',
+        action: 'plan_created',
+        target_type: 'plan',
+        target_id: plan.id,
+        target_label: plan.name,
+        old_value: null,
+        new_value: `KES ${plan.price_kes} / ${plan.duration_hours}h`,
+        created_at: nowIso(),
+      });
+      return ok(plan, 'Pricing plan created', 201);
+    }
+
+    const planIdMatch = path.match(/^\/admin\/monetization\/plans\/(\d+)$/);
+    if (planIdMatch && method === 'PUT') {
+      const plan = store.monetizationPlans.find((pl) => pl.id === Number(planIdMatch[1]));
+      if (!plan) return fail('Plan not found.', 404);
+      const body = await parseBody(req);
+      const parsed = validatePlanInput({
+        name: body.name ?? plan.name,
+        type: body.type ?? plan.type,
+        price_kes: body.price_kes ?? plan.price_kes,
+        duration_hours: body.duration_hours ?? plan.duration_hours,
+        quota_units: body.quota_units !== undefined ? body.quota_units : plan.quota_units,
+        description: body.description ?? plan.description,
+      });
+      if (!parsed.ok) return fail(parsed.error, 422);
+      const oldVal = `KES ${plan.price_kes} / ${plan.duration_hours}h (${plan.is_active ? 'active' : 'hidden'})`;
+      Object.assign(plan, parsed.value);
+      if (body.is_active !== undefined) plan.is_active = Boolean(body.is_active);
+      if (body.is_popular !== undefined) plan.is_popular = Boolean(body.is_popular);
+      plan.updated_at = nowIso();
+      const newVal = `KES ${plan.price_kes} / ${plan.duration_hours}h (${plan.is_active ? 'active' : 'hidden'})`;
+      store.monetizationAuditLogs.unshift({
+        id: store.nextId++,
+        admin_id: auth.user.id,
+        admin_name: auth.user.name || 'Admin',
+        action: 'plan_updated',
+        target_type: 'plan',
+        target_id: plan.id,
+        target_label: plan.name,
+        old_value: oldVal,
+        new_value: newVal,
+        created_at: nowIso(),
+      });
+      return ok(plan, 'Pricing plan updated');
+    }
+
+    if (planIdMatch && method === 'DELETE') {
+      const idx = store.monetizationPlans.findIndex((pl) => pl.id === Number(planIdMatch[1]));
+      if (idx === -1) return fail('Plan not found.', 404);
+      const [removed] = store.monetizationPlans.splice(idx, 1);
+      store.monetizationAuditLogs.unshift({
+        id: store.nextId++,
+        admin_id: auth.user.id,
+        admin_name: auth.user.name || 'Admin',
+        action: 'plan_deleted',
+        target_type: 'plan',
+        target_id: removed.id,
+        target_label: removed.name,
+        old_value: `KES ${removed.price_kes} / ${removed.duration_hours}h`,
+        new_value: 'Deleted',
+        created_at: nowIso(),
+      });
+      return ok(null, 'Pricing plan deleted');
+    }
+
+    const campStatusMatch = path.match(/^\/admin\/monetization\/campaigns\/(\d+)\/status$/);
+    if (campStatusMatch && method === 'PATCH') {
+      const camp = store.monetizationCampaigns.find((c) => c.id === Number(campStatusMatch[1]));
+      if (!camp) return fail('Campaign not found.', 404);
+      const body = await parseBody(req);
+      const allowed = ['active', 'paused', 'cancelled', 'expired'];
+      if (!allowed.includes(String(body.status))) return fail('Invalid campaign status.', 422);
+      const oldStatus = camp.status;
+      camp.status = body.status;
+      camp.updated_at = nowIso();
+      store.monetizationAuditLogs.unshift({
+        id: store.nextId++,
+        admin_id: auth.user.id,
+        admin_name: auth.user.name || 'Admin',
+        action: 'campaign_status_changed',
+        target_type: 'campaign',
+        target_id: camp.id,
+        target_label: camp.title,
+        old_value: oldStatus,
+        new_value: camp.status,
+        created_at: nowIso(),
+      });
+      return ok(camp, 'Campaign status updated');
+    }
   }
 
   if (path === '/ai/suggest-description' && method === 'GET') {

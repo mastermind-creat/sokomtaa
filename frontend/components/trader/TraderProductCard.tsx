@@ -19,6 +19,7 @@ import { Product } from '@/types';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/hooks/useTranslation';
+import Link from 'next/link';
 
 interface TraderProductCardProps {
     product: Product;
@@ -28,6 +29,7 @@ interface TraderProductCardProps {
     onBoost: (id: number) => void;
     isUpdating?: boolean;
     isBoosting?: boolean;
+    boostPriceKes?: number;
 }
 
 export default function TraderProductCard({
@@ -37,7 +39,8 @@ export default function TraderProductCard({
     onToggleStatus,
     onBoost,
     isUpdating,
-    isBoosting
+    isBoosting,
+    boostPriceKes
 }: TraderProductCardProps) {
     const { t } = useTranslation();
     const [showMenu, setShowMenu] = React.useState(false);
@@ -172,12 +175,22 @@ export default function TraderProductCard({
                                             <Edit3 size={18} className="text-brand-600" />
                                             Edit Product
                                         </button>
-                                        <button
-                                            onClick={() => { onBoost(product.id); setShowMenu(false); }}
-                                            className="w-full px-4 py-3 text-left flex items-center gap-3 text-sm font-bold text-amber-600 hover:bg-amber-50 transition-colors"
+                                        <Link
+                                            href={`/trader/promotions?product=${product.id}`}
+                                            onClick={() => setShowMenu(false)}
+                                            className="w-full px-4 py-3 text-left flex items-center gap-3 text-sm font-bold text-amber-700 hover:bg-amber-50 transition-colors"
                                         >
                                             <Zap size={18} />
-                                            Boost Visibility (KES 20)
+                                            {boostPriceKes
+                                                ? `Promote as Ad (KES ${boostPriceKes})`
+                                                : 'Promote as Ad'}
+                                        </Link>
+                                        <button
+                                            onClick={() => { onBoost(product.id); setShowMenu(false); }}
+                                            className="w-full px-4 py-2.5 text-left flex items-center gap-3 text-xs font-bold text-brand-700 hover:bg-brand-50 transition-colors"
+                                        >
+                                            <Sparkles size={16} />
+                                            Quick Boost (M-Pesa)
                                         </button>
                                         <button
                                             onClick={() => { onDelete(product.id); setShowMenu(false); }}

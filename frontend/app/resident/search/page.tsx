@@ -12,6 +12,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useLocationStore } from '@/store/locationStore';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '@/lib/utils';
+import { SponsoredAdsStrip } from '@/components/shared/SponsoredAdsStrip';
 
 interface SearchResult {
     id: number;
@@ -118,12 +119,13 @@ function SearchPageContent() {
             }
         });
 
-        // Add non-products and sort everything by distance or score
-        return [...final, ...nonProducts].sort((a, b) => {
-            if (a.is_boosted && !b.is_boosted) return -1;
-            if (!a.is_boosted && b.is_boosted) return 1;
-            return 0;
-        });
+        // Add non-products and sort sponsored ads & featured storefronts first
+        const promoRank = (item: any) =>
+            (item.is_sponsored_ad ? 4 : 0) +
+            (item.is_featured_storefront || item.has_storefront_priority ? 2 : 0) +
+            (item.is_boosted ? 1 : 0);
+
+        return [...final, ...nonProducts].sort((a, b) => promoRank(b) - promoRank(a));
     }, [results]);
 
     return (
@@ -167,7 +169,8 @@ function SearchPageContent() {
             </header>
 
             {/* Results Body */}
-            <main className="p-6 animate-fade-up">
+            <main className="p-6 animate-fade-up space-y-6">
+                <SponsoredAdsStrip categoryId={categoryId || null} limit={3} title="Sponsored Deals" />
                 {(query.length < 2 && !categoryId) ? (
                     <div className="flex flex-col items-center justify-center py-20 text-text-muted text-center">
                         <Search size={48} className="mb-4 opacity-20" />
@@ -245,6 +248,16 @@ function SearchPageContent() {
                                             {result.is_grouped && (
                                                 <span className="text-[7px] uppercase font-black tracking-widest px-2 py-1 rounded-lg bg-amber-950 text-white border border-amber-800 shadow-lg">
                                                     Save KES {result.max_price - result.min_price}
+                                                </span>
+                                            )}
+                                            {result.is_sponsored_ad && (
+                                                <span className="text-[9px] uppercase font-black tracking-wider px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 shadow-sm">
+                                                    Sponsored
+                                                </span>
+                                            )}
+                                            {!result.is_sponsored_ad && (result.is_featured_storefront || result.has_storefront_priority) && (
+                                                <span className="text-[9px] uppercase font-black tracking-wider px-2 py-0.5 rounded-md bg-emerald-50 text-[#1B6B3A] border border-emerald-200 shadow-sm">
+                                                    Featured Stall
                                                 </span>
                                             )}
                                         </div>

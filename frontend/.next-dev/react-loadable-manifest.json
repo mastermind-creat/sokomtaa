@@ -4,5 +4,57 @@
     "files": [
       "static/chunks/_app-pages-browser_components_resident_CartFlow_tsx.js"
     ]
+  },
+  "components/shared/BottomNav.tsx -> @/components/resident/CartFlow": {
+    "id": "components/shared/BottomNav.tsx -> @/components/resident/CartFlow",
+    "files": []
+  },
+  "components/shared/DashboardLayout.tsx -> @/components/admin/AdminSidebar": {
+    "id": "components/shared/DashboardLayout.tsx -> @/components/admin/AdminSidebar",
+    "files": [
+      "static/chunks/_app-pages-browser_components_admin_AdminSidebar_tsx.js"
+    ]
+  },
+  "components/shared/DashboardLayout.tsx -> @/components/admin/MobileSidebar": {
+    "id": "components/shared/DashboardLayout.tsx -> @/components/admin/MobileSidebar",
+    "files": [
+      "static/chunks/_app-pages-browser_components_admin_MobileSidebar_tsx.js"
+    ]
+  },
+  "components/shared/DashboardLayout.tsx -> @/components/delivery/DeliveryMobileSidebar": {
+    "id": "components/shared/DashboardLayout.tsx -> @/components/delivery/DeliveryMobileSidebar",
+    "files": [
+      "static/chunks/_app-pages-browser_components_delivery_DeliveryMobileSidebar_tsx.js"
+    ]
+  },
+  "components/shared/DashboardLayout.tsx -> @/components/delivery/DeliverySidebar": {
+    "id": "components/shared/DashboardLayout.tsx -> @/components/delivery/DeliverySidebar",
+    "files": [
+      "static/chunks/_app-pages-browser_components_delivery_DeliverySidebar_tsx.js"
+    ]
+  },
+  "components/shared/DashboardLayout.tsx -> @/components/resident/ResidentMobileSidebar": {
+    "id": "components/shared/DashboardLayout.tsx -> @/components/resident/ResidentMobileSidebar",
+    "files": [
+      "static/chunks/_app-pages-browser_components_resident_ResidentMobileSidebar_tsx.js"
+    ]
+  },
+  "components/shared/DashboardLayout.tsx -> @/components/resident/ResidentSidebar": {
+    "id": "components/shared/DashboardLayout.tsx -> @/components/resident/ResidentSidebar",
+    "files": [
+      "static/chunks/_app-pages-browser_components_resident_ResidentSidebar_tsx.js"
+    ]
+  },
+  "components/shared/DashboardLayout.tsx -> @/components/trader/TraderMobileSidebar": {
+    "id": "components/shared/DashboardLayout.tsx -> @/components/trader/TraderMobileSidebar",
+    "files": [
+      "static/chunks/_app-pages-browser_components_trader_TraderMobileSidebar_tsx.js"
+    ]
+  },
+  "components/shared/DashboardLayout.tsx -> @/components/trader/TraderSidebar": {
+    "id": "components/shared/DashboardLayout.tsx -> @/components/trader/TraderSidebar",
+    "files": [
+      "static/chunks/_app-pages-browser_components_trader_TraderSidebar_tsx.js"
+    ]
   }
 }

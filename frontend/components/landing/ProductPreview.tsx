@@ -9,6 +9,7 @@ import api from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { Product, ApiResponse } from '@/types';
 import { ShoppingBag, ArrowRight, Tag, Store, Star, Flame, Plus } from 'lucide-react';
+import { SponsoredAdsStrip } from '@/components/shared/SponsoredAdsStrip';
 
 export const ProductPreview = () => {
   const [hasHydrated, setHasHydrated] = React.useState(false);
@@ -89,6 +90,9 @@ export const ProductPreview = () => {
           </div>
         ) : (
           <div className="space-y-12">
+
+            {/* Live Paid Sponsored Ads Strip */}
+            <SponsoredAdsStrip limit={3} title="Sponsored Deals" />
 
             {/* Boosted Products - Featured Horizontal Layout */}
             {boostedProducts.length > 0 && (

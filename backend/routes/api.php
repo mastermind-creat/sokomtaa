@@ -95,6 +95,12 @@ Route::post('/payments/mpesa/b2c-callback',    [\App\Http\Controllers\Trader\Wit
 Route::get('/settings/public', [\App\Http\Controllers\Admin\AdminSettingController::class, 'publicIndex']);
 Route::get('/delivery/bands', [\App\Http\Controllers\Delivery\DeliveryController::class, 'publicBands']);
 
+// Public Monetization Plans & Live Sponsored Ads
+Route::get('/promotions/plans', [\App\Http\Controllers\Monetization\MonetizationController::class, 'publicPlans']);
+Route::get('/promotions/ads', [\App\Http\Controllers\Monetization\MonetizationController::class, 'activeAds']);
+Route::post('/promotions/ads/{campaign}/impression', [\App\Http\Controllers\Monetization\MonetizationController::class, 'recordImpression'])->middleware('throttle:api');
+Route::post('/promotions/ads/{campaign}/click', [\App\Http\Controllers\Monetization\MonetizationController::class, 'recordClick'])->middleware('throttle:api');
+
 // ── AUTHENTICATED ROUTES ──────────────────────────────────────────────────────
 Route::middleware(['auth:sanctum'])->group(function () {
 
@@ -274,6 +280,12 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::delete('/{product}', [ProductController::class, 'destroy']);
             Route::patch('/{product}/status', [ProductController::class, 'toggleStatus']);
         });
+
+        // Trader Monetization / Promotions Hub (In-App Ads, Storefront Priority, Badges, SMS Blasts)
+        Route::prefix('trader/promotions')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Monetization\MonetizationController::class, 'myCampaigns']);
+            Route::post('/purchase', [\App\Http\Controllers\Monetization\MonetizationController::class, 'purchase']);
+        });
     });
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -423,6 +435,15 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::delete('/drop-points/{dropPoint}', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'destroyDropPoint']);
             Route::put('/markets/{market}', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'updateMarketCoordinates']);
             Route::get('/audit-logs', [\App\Http\Controllers\Admin\DeliverySettingController::class, 'auditLogs']);
+        });
+
+        // Monetization & In-App Ads Management (Admin-only)
+        Route::prefix('monetization')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Admin\MonetizationAdminController::class, 'index']);
+            Route::post('/plans', [\App\Http\Controllers\Admin\MonetizationAdminController::class, 'storePlan']);
+            Route::put('/plans/{plan}', [\App\Http\Controllers\Admin\MonetizationAdminController::class, 'updatePlan']);
+            Route::delete('/plans/{plan}', [\App\Http\Controllers\Admin\MonetizationAdminController::class, 'destroyPlan']);
+            Route::patch('/campaigns/{campaign}/status', [\App\Http\Controllers\Admin\MonetizationAdminController::class, 'updateCampaignStatus']);
         });
         Route::get('/audit-logs', [\App\Http\Controllers\Admin\AuditLogController::class, 'index']);
 
