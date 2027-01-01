@@ -4,10 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import AdminSidebar from '@/components/admin/AdminSidebar';
-import MobileSidebar from '@/components/admin/MobileSidebar';
 import {
-    Menu,
     Plus,
     Trash2,
     Save,
@@ -22,6 +19,12 @@ import {
     AlertCircle,
 } from 'lucide-react';
 
+function getApiErrorMessage(err: unknown, fallback: string): string {
+    if (typeof err === 'string' && err.trim()) return err;
+    const obj = err as { response?: { data?: { message?: string } }; message?: string; error?: string } | null;
+    return obj?.response?.data?.message || obj?.message || obj?.error || fallback;
+}
+
 type AdminTab = 'bands' | 'rules' | 'locations' | 'riders' | 'audit';
 
 interface BandDraft {
@@ -34,7 +37,6 @@ interface BandDraft {
 
 export default function AdminDeliverySettingsPage() {
     const queryClient = useQueryClient();
-    const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [tab, setTab] = useState<AdminTab>('bands');
     const [bandError, setBandError] = useState<string | null>(null);
     const [bands, setBands] = useState<BandDraft[]>([]);
@@ -93,8 +95,8 @@ export default function AdminDeliverySettingsPage() {
             toast.success(r?.message || 'Fee bands updated immediately.');
             refresh();
         },
-        onError: (err: any) => {
-            const msg = err?.response?.data?.message || 'Invalid fee bands.';
+        onError: (err: unknown) => {
+            const msg = getApiErrorMessage(err, 'Could not save fee bands. Ensure bands start at 0 km with no gaps or overlaps.');
             setBandError(msg);
             toast.error(msg);
         },
@@ -106,7 +108,7 @@ export default function AdminDeliverySettingsPage() {
             toast.success('Delivery rules saved.');
             refresh();
         },
-        onError: (err: any) => toast.error(err?.response?.data?.message || 'Could not save settings.'),
+        onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Could not save settings.')),
     });
 
     const createDpMutation = useMutation({
@@ -122,7 +124,7 @@ export default function AdminDeliverySettingsPage() {
             setNewDp((p) => ({ ...p, name: '', area: '', landmark: '', latitude: '', longitude: '' }));
             refresh();
         },
-        onError: (err: any) => toast.error(err?.response?.data?.message || 'Failed to add drop point.'),
+        onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Failed to add drop point.')),
     });
 
     const deleteDpMutation = useMutation({
@@ -131,6 +133,7 @@ export default function AdminDeliverySettingsPage() {
             toast.success('Drop point removed.');
             refresh();
         },
+        onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Failed to remove drop point.')),
     });
 
     const saveMarketCoordMutation = useMutation({
@@ -140,7 +143,7 @@ export default function AdminDeliverySettingsPage() {
             toast.success('Market coordinates updated.');
             refresh();
         },
-        onError: (err: any) => toast.error(err?.response?.data?.message || 'Failed to update coordinates.'),
+        onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Failed to update coordinates.')),
     });
 
     const riderActionMutation = useMutation({
@@ -150,7 +153,7 @@ export default function AdminDeliverySettingsPage() {
             toast.success(r?.message || 'Rider updated.');
             refresh();
         },
-        onError: (err: any) => toast.error(err?.response?.data?.message || 'Action failed.'),
+        onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Action failed.')),
     });
 
     const settingFields = [
@@ -168,9 +171,22 @@ export default function AdminDeliverySettingsPage() {
     ];
 
     const addBand = () => {
-        const lastMax = bands.length > 0 ? bands[bands.length - 1].max_km : '0';
-        const nextMax = String((Number(lastMax) || 0) + 2);
-        setBands([...bands, { min_km: lastMax, max_km: nextMax, drop_point_fee: '20', na_rider_fee: '50', sasa_fee: '120' }]);
+        const numericMaxes = bands
+            .map((b) => Number(b.max_km))
+            .filter((n) => Number.isFinite(n) && n >= 0);
+        const startKm = numericMaxes.length > 0 ? Math.max(...numericMaxes) : 0;
+        const endKm = Math.round((startKm + 2) * 100) / 100;
+        setBandError(null);
+        setBands([
+            ...bands,
+            {
+                min_km: String(startKm),
+                max_km: String(endKm),
+                drop_point_fee: '20',
+                na_rider_fee: '50',
+                sasa_fee: '120',
+            },
+        ]);
     };
 
     const updateBand = (idx: number, field: keyof BandDraft, value: string) => {
@@ -179,30 +195,16 @@ export default function AdminDeliverySettingsPage() {
     };
 
     return (
-        <div className="min-h-screen bg-[#FAFAF8] flex">
-            <AdminSidebar />
-            <MobileSidebar isOpen={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} />
-
-            <main className="flex-1 min-w-0 p-4 sm:p-8 space-y-6 pb-24">
-                {/* Header */}
-                <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                        <button
-                            type="button"
-                            onClick={() => setMobileMenuOpen(true)}
-                            className="lg:hidden w-12 h-12 rounded-2xl bg-white border border-gray-200 flex items-center justify-center"
-                            aria-label="Open menu"
-                        >
-                            <Menu size={20} />
-                        </button>
-                        <div>
-                            <h1 className="text-2xl font-black text-green-950 tracking-tight">Delivery Settings</h1>
-                            <p className="text-xs text-text-secondary">
-                                Admin-only fee bands, rules, drop points, riders & audit log • Fee v{payload?.fee_version ?? 1}
-                            </p>
-                        </div>
-                    </div>
+        <div className="space-y-6 pb-20">
+            {/* Header */}
+            <div className="flex items-center justify-between gap-3">
+                <div>
+                    <h1 className="text-2xl font-black text-green-950 tracking-tight">Delivery Settings</h1>
+                    <p className="text-xs text-text-secondary">
+                        Admin-only fee bands, rules, drop points, riders & audit log • Fee v{payload?.fee_version ?? 1}
+                    </p>
                 </div>
+            </div>
 
                 {/* Tab bar */}
                 <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -236,7 +238,7 @@ export default function AdminDeliverySettingsPage() {
                 {error && (
                     <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-sm font-bold text-rose-700 flex items-center gap-2">
                         <AlertCircle size={18} />
-                        {(error as any)?.response?.data?.message || 'Admin access is required to manage delivery settings.'}
+                        {getApiErrorMessage(error, 'Admin access is required to manage delivery settings.')}
                     </div>
                 )}
 
@@ -525,7 +527,6 @@ export default function AdminDeliverySettingsPage() {
                         )}
                     </>
                 )}
-            </main>
         </div>
     );
 }
