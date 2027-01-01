@@ -298,38 +298,24 @@ async function runDirectAgent(params: {
   messages: IncomingMessage[];
   token: string | null;
   role: string | null;
+  phone?: string | null;
   userLocation: { lat: number; lng: number } | null;
   cartItems: IncomingCartItem[];
 }): Promise<AgentReply> {
-  const { baseUrl, messages, token, role, userLocation, cartItems } = params;
+  const { baseUrl, messages, token, role, phone, userLocation, cartItems } = params;
   const lastMsg = messages[messages.length - 1]?.content?.trim() || '';
   const prevAssistant = [...messages].reverse().find((m) => m.role === 'assistant')?.content || '';
   const lower = lastMsg.toLowerCase();
   const isGuest = !token;
 
-  // Resolve real user role & phone strictly from server profile (never trust client-supplied role)
-  let effectiveRole = token ? 'resident' : 'guest';
-  let userPhone: string | null = null;
-  if (token) {
-    try {
-      const meRes = await apiFetch(baseUrl, '/profile', token);
-      if (meRes.ok) {
-        const meJson = await meRes.json().catch(() => null);
-        const meUser = meJson?.data ?? meJson;
-        if (meUser?.role && ['resident', 'trader', 'delivery', 'admin'].includes(String(meUser.role))) {
-          effectiveRole = String(meUser.role);
-        }
-        if (meUser?.phone) {
-          userPhone = extractPhone(String(meUser.phone)) || String(meUser.phone).trim();
-        }
-      } else if (meRes.status === 401) {
-        effectiveRole = 'guest';
-      }
-    } catch {
-      effectiveRole = 'resident';
-    }
-  }
-  void role;
+  // Use the server-verified role & phone from POST (never trust client-supplied role)
+  const validRoles = ['resident', 'trader', 'delivery', 'admin'];
+  const effectiveRole = isGuest
+    ? 'guest'
+    : role && validRoles.includes(role.toLowerCase())
+      ? role.toLowerCase()
+      : 'resident';
+  const userPhone: string | null = phone ?? null;
 
   const lat = userLocation?.lat ?? DEFAULT_LAT;
   const lng = userLocation?.lng ?? DEFAULT_LNG;
@@ -926,14 +912,26 @@ async function runDirectAgent(params: {
       ]);
       const st = statsRes.ok ? (await statsRes.json().catch(() => null))?.data : null;
       const an = trendsRes.ok ? (await trendsRes.json().catch(() => null))?.data : null;
+      const totalMarkets = st?.total_markets ?? st?.markets?.total ?? null;
+      const occupiedStalls = st?.occupied_stalls ?? st?.stalls?.occupied ?? 0;
+      const totalStalls = st?.total_stalls ?? st?.stalls?.total ?? 0;
+      const occupancyRate = st?.occupancy_rate ?? st?.stalls?.occupancy_rate ?? 0;
+      const verifiedTraders = st?.verified_traders ?? st?.traders?.total ?? 0;
+      const pendingTraders = st?.pending_traders ?? st?.traders?.pending ?? 0;
+      const totalTraders = st?.total_traders ?? (verifiedTraders + pendingTraders);
+      const totalRevenue = st?.total_revenue ?? st?.revenue?.total ?? 0;
+      const monthlyFees = st?.monthly_fees_collected ?? st?.revenue?.this_month ?? 0;
+      const openComplaints = st?.open_complaints ?? st?.complaints?.pending ?? 0;
+      const pendingRiders = st?.delivery?.pending ?? null;
+      const growth = an?.growth ?? st?.revenue?.percentage ?? 0;
       return {
         response: [
           `### Admin Market Health & Analytics`,
-          `- **Markets:** ${st?.total_markets ?? 0} active · **Stalls:** ${st?.occupied_stalls ?? 0}/${st?.total_stalls ?? 0} occupied (${st?.occupancy_rate ?? 0}%)`,
-          `- **Traders:** ${st?.total_traders ?? 0} registered (${st?.verified_traders ?? 0} verified, ${st?.pending_traders ?? 0} pending)`,
-          `- **Total Revenue:** ${formatMoney(st?.total_revenue ?? 0)} · **Growth:** ${an?.growth ?? 0}%`,
-          `- **Monthly Fees Collected:** ${formatMoney(st?.monthly_fees_collected ?? 0)}`,
-          `- **Open Complaints:** ${st?.open_complaints ?? 0}`,
+          `- ${totalMarkets !== null ? `**Markets:** ${totalMarkets} active · ` : ''}**Stalls:** ${occupiedStalls}/${totalStalls} occupied (${occupancyRate}%)`,
+          `- **Traders:** ${totalTraders} registered (${verifiedTraders} verified, ${pendingTraders} pending)`,
+          `- **Total Revenue:** ${formatMoney(totalRevenue)} · **Growth:** ${growth}%`,
+          `- **Monthly Fees Collected:** ${formatMoney(monthlyFees)}`,
+          `- **Open Complaints:** ${openComplaints}${pendingRiders !== null ? ` · **Pending Riders:** ${pendingRiders}` : ''}`,
         ].join('\n'),
         actions: [
           { type: 'navigate', path: '/admin/dashboard', label: 'Admin Dashboard' },
@@ -1155,10 +1153,12 @@ export async function POST(req: Request) {
       return Response.json({ error: 'At least one message is required.' }, { status: 400 });
     }
 
-    const token: string | null =
-      typeof (rawBody as any).token === 'string' && (rawBody as any).token.trim().length > 0 && (rawBody as any).token.length <= 2048
-        ? (rawBody as any).token.trim()
-        : null;
+    const authHeader = req.headers.get('authorization') || '';
+    const headerTokenMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const headerToken = headerTokenMatch?.[1]?.trim() || '';
+    const bodyToken = typeof (rawBody as any).token === 'string' ? (rawBody as any).token.trim() : '';
+    const rawToken = headerToken || bodyToken;
+    const token: string | null = rawToken.length > 0 && rawToken.length <= 2048 ? rawToken : null;
     const browserLocation = sanitizeCoordinates((rawBody as any).location);
     const rawCart: unknown[] = Array.isArray((rawBody as any).cartItems) ? (rawBody as any).cartItems : [];
     if (rawCart.length > MAX_CART_ITEMS) {
@@ -1178,26 +1178,44 @@ export async function POST(req: Request) {
 
     const apiUrl = resolveApiBase(req);
 
-    // Derive authenticated role strictly from the server profile — never trust client-supplied role
+    // Derive authenticated role & phone strictly from the server (/auth/me, then /profile) — never trust client-supplied role
     let verifiedToken: string | null = token;
     let role: string = 'guest';
+    let verifiedPhone: string | null = null;
     if (verifiedToken) {
-      try {
-        const meRes = await apiFetch(apiUrl, '/profile', verifiedToken);
-        if (meRes.ok) {
-          const meJson = await meRes.json().catch(() => null);
-          const meUser = meJson?.data ?? meJson;
-          role = meUser?.role && ['resident', 'trader', 'delivery', 'admin'].includes(String(meUser.role))
-            ? String(meUser.role)
-            : 'resident';
-        } else if (meRes.status === 401) {
+      let resolved = false;
+      let saw401 = false;
+      for (const endpoint of ['/auth/me', '/profile']) {
+        try {
+          const meRes = await apiFetch(apiUrl, endpoint, verifiedToken);
+          if (meRes.ok) {
+            const meJson = await meRes.json().catch(() => null);
+            const meUser = meJson?.data?.user ?? meJson?.data ?? meJson;
+            const serverRole = String(meUser?.role ?? '').trim().toLowerCase();
+            role = ['resident', 'trader', 'delivery', 'admin'].includes(serverRole) ? serverRole : 'resident';
+            if (meUser?.phone) {
+              verifiedPhone = extractPhone(String(meUser.phone)) || String(meUser.phone).trim();
+            }
+            resolved = true;
+            break;
+          }
+          if (meRes.status === 401) {
+            saw401 = true;
+          } else {
+            console.warn(`[chat] Auth lookup ${endpoint} returned status ${meRes.status}`);
+          }
+        } catch (err) {
+          console.warn(`[chat] Auth lookup ${endpoint} failed:`, err instanceof Error ? err.message : 'network error');
+        }
+      }
+      if (!resolved) {
+        if (saw401) {
+          console.warn('[chat] Token rejected with 401 by auth endpoints; treating request as guest');
           verifiedToken = null;
           role = 'guest';
         } else {
           role = 'resident';
         }
-      } catch {
-        role = 'resident';
       }
     }
 
@@ -1252,6 +1270,7 @@ export async function POST(req: Request) {
         messages,
         token: verifiedToken,
         role,
+        phone: verifiedPhone,
         userLocation: browserLocation,
         cartItems,
       });
@@ -1300,8 +1319,8 @@ export async function POST(req: Request) {
     const systemInstruction = `You are Soko AI, the intelligent assistant for Soko Mtaa — a Kenyan neighbourhood digital marketplace.
 You can perform everything the user can do using real database tools: explore markets & all registered traders within 5 km (showing active vs closed), search products, check live delivery fee bands & quotes, manage cart, reserve, check out, trigger M-Pesa STK Push, track orders, generate trader product descriptions, and provide live analytics for residents, traders, riders, and admins.
 
-AUTH RULE:
-- If the user is NOT logged in (${verifiedToken ? 'CURRENTLY LOGGED IN' : 'GUEST — NOT LOGGED IN'}) and requests cart, reservation, checkout, payment, orders, or private analytics, call the tool or remind them clearly to log in first and proceed.
+AUTH STATUS:
+- ${verifiedToken ? `AUTHENTICATED (role=${role}). The user IS logged in — NEVER tell them to log in unless a tool explicitly returns requires_login: true.` : 'GUEST (NOT logged in). If the user requests cart, reservation, checkout, payment, orders, or private analytics, call the tool or remind them clearly to log in first and proceed.'}
 
 USER ROLE: ${role || (verifiedToken ? 'resident' : 'guest')}
 LOCATION: ${userLocation ? `lat=${userLocation.lat.toFixed(5)}, lng=${userLocation.lng.toFixed(5)}` : 'unavailable (default to Nairobi CBD for 5 km map previews)'}
@@ -1612,7 +1631,9 @@ RULES:
         execute: async () => {
           if (!verifiedToken) return { requires_login: true, reason: 'view admin market analytics' };
           const res = await apiFetch(apiUrl, '/admin/stats', verifiedToken);
-          if (!res.ok) return { error: 'Admin access required.' };
+          if (res.status === 401) return { requires_login: true, reason: 'refresh your session to view market health analytics' };
+          if (res.status === 403) return { error: 'Admin access required.' };
+          if (!res.ok) return { error: 'Unable to load market health analytics right now.' };
           return { market_health: (await res.json())?.data };
         },
       }),
@@ -1622,7 +1643,9 @@ RULES:
         execute: async () => {
           if (!verifiedToken) return { requires_login: true, reason: 'view fee defaulters' };
           const res = await apiFetch(apiUrl, '/admin/fees/delinquents', verifiedToken);
-          if (!res.ok) return { error: 'Admin access required.' };
+          if (res.status === 401) return { requires_login: true, reason: 'refresh your session to view fee defaulters' };
+          if (res.status === 403) return { error: 'Admin access required.' };
+          if (!res.ok) return { error: 'Unable to load fee defaulters right now.' };
           return { defaulters: unwrapArray(await res.json()).slice(0, 10) };
         },
       }),

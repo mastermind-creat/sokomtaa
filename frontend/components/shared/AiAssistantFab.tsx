@@ -496,13 +496,35 @@ export default function AiAssistantFab() {
       // location unavailable — backend will fall back to profile location
     }
 
+    let activeToken: string | null = token ?? null;
+    if (!activeToken && typeof window !== 'undefined') {
+      try {
+        const authStorage = window.localStorage.getItem('sokomtaa-auth-storage');
+        if (authStorage) {
+          const parsed = JSON.parse(authStorage);
+          if (typeof parsed?.state?.token === 'string' && parsed.state.token.trim()) {
+            activeToken = parsed.state.token.trim();
+          }
+        }
+      } catch {
+        // ignore storage parse error
+      }
+      if (!activeToken) {
+        const rawTok = window.localStorage.getItem('sokomtaa_token');
+        if (rawTok && rawTok.trim()) activeToken = rawTok.trim();
+      }
+    }
+
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
+
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           messages: updatedMessages.map(({ role, content }) => ({ role, content })),
-          token: token ?? null,
+          token: activeToken,
           role: user?.role ?? null,
           location: browserLocation,
           cartItems: cartItems.map((item) => ({
