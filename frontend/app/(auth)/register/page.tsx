@@ -1,9 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { Suspense } from 'react';
 import { useForm } from 'react-hook-form';
 import api from '@/lib/api';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import {
     Loader2,
     Phone,
@@ -24,6 +25,7 @@ import { ApiResponse, AuthResponse } from '@/types';
 import { Logo } from '@/components/shared/Logo';
 import { AuthCinematicSide } from '@/components/auth/AuthCinematicSide';
 import { normalizePhoneNumber, handleApiError } from '@/lib/utils';
+import { appendNextParam } from '@/lib/authRedirect';
 import TurnstileWidget from '@/components/shared/TurnstileWidget';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
 
@@ -42,7 +44,7 @@ interface RegisterFormData {
 // RFC 5322 email pattern
 const EMAIL_PATTERN = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
 
-export default function RegisterPage() {
+function RegisterInner() {
     const { register, handleSubmit, watch, formState: { errors, isSubmitting }, clearErrors, setValue } =
         useForm<RegisterFormData>({
             defaultValues: {
@@ -53,6 +55,8 @@ export default function RegisterPage() {
 
     const setAuth = useAuthStore((state) => state.setAuth);
     const router = useRouter();
+    const searchParams = useSearchParams();
+    const next = searchParams.get('next');
     const [registrationMode, setRegistrationMode] = React.useState<RegistrationMode>('phone');
     const [error, setError] = React.useState<string | null>(null);
     const [showPassword, setShowPassword] = React.useState(false);
@@ -114,9 +118,9 @@ export default function RegisterPage() {
             setIsRedirecting(true);
 
             if (registrationMode === 'email') {
-                router.push('/verify-email');
+                router.replace(appendNextParam('/verify-email', next));
             } else {
-                router.push('/verify');
+                router.replace(appendNextParam('/verify', next));
             }
         } catch (err: unknown) {
             setError(handleApiError(err));
@@ -127,15 +131,18 @@ export default function RegisterPage() {
     return (
         <div className="bg-white">
             <div className="min-h-screen w-full flex">
-                {/* Left Panel — Cinematic Branding */}
-                <AuthCinematicSide />
+                {/* Left Panel — Editorial Market Canvas */}
+                <AuthCinematicSide
+                    activeRole={selectedRole}
+                    onRoleSelect={(r) => setValue('role', r)}
+                />
 
                 {/* Right Panel — Form */}
                 <motion.div
-                    className="w-full lg:w-1/2 flex flex-col justify-center items-center px-6 py-12 lg:px-14 bg-white overflow-y-auto"
-                    initial={{ opacity: 0, x: 20 }}
+                    className="w-full lg:w-[48%] xl:w-[50%] flex flex-col justify-center items-center px-6 py-12 lg:px-14 bg-white overflow-y-auto"
+                    initial={{ opacity: 0, x: 16 }}
                     animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.4 }}
+                    transition={{ duration: 0.35 }}
                 >
                     <div className="w-full max-w-md">
                         {/* Mobile logo */}
@@ -436,23 +443,34 @@ export default function RegisterPage() {
                                 )}
                             </button>
 
-                            <SocialAuthButtons />
+                            <SocialAuthButtons next={next} />
 
-                            <p className="text-center text-sm text-gray-400 mt-2">
+                            <p className="text-center text-sm text-gray-500 mt-2">
                                 Already have an account?{' '}
-                                <button
-                                    type="button"
-                                    onClick={() => router.push('/login')}
-                                    className="text-brand-600 font-black hover:underline"
+                                <Link
+                                    href={appendNextParam('/login', next)}
+                                    className="text-brand-700 font-semibold hover:underline"
                                 >
                                     Sign in
-                                </button>
+                                </Link>
                             </p>
                         </form>
                     </div>
                 </motion.div>
             </div>
         </div>
+    );
+}
+
+export default function RegisterPage() {
+    return (
+        <Suspense fallback={
+            <div className="min-h-screen bg-white flex items-center justify-center">
+                <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
+            </div>
+        }>
+            <RegisterInner />
+        </Suspense>
     );
 }
 

@@ -1341,13 +1341,16 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   if (path === '/auth/email/resend' && method === 'POST') return ok(null, 'Verification email resent.');
   if (/^\/auth\/email\/verify\/[^/]+\/[^/]+$/.test(path)) return ok(null, 'Email verified successfully.');
   if (/^\/auth\/(google|apple)\/(redirect|callback)$/.test(path)) {
-    return NextResponse.redirect(new URL('/login', req.url));
+    const nextParam = sp.get('next');
+    const qs = new URLSearchParams({ error: 'provider_not_configured' });
+    if (nextParam) qs.set('next', nextParam);
+    return NextResponse.redirect(new URL(`/social-callback?${qs.toString()}`, req.url));
   }
   if (path === '/auth/complete-profile' && method === 'POST') {
     const user = getAuthUser(req, store) ?? store.users[0];
     const body = await parseBody(req);
     Object.assign(user, body);
-    return ok(user, 'Profile updated');
+    return ok({ user }, 'Profile updated');
   }
 
   if (path === '/categories' && method === 'GET') return ok(store.categories);

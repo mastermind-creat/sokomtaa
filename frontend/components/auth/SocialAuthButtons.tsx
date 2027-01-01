@@ -1,12 +1,14 @@
 'use client';
 
 import React from 'react';
+import { sanitizeNextPath } from '@/lib/authRedirect';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '/api';
 
-function handleSocialLogin(provider: 'google' | 'apple') {
-    // Full-page redirect to backend — backend handles OAuth and redirects back with token
-    window.location.href = `${API_URL}/auth/${provider}/redirect`;
+function handleSocialLogin(provider: 'google' | 'apple', next?: string | null) {
+    const safeNext = sanitizeNextPath(next);
+    const query = safeNext ? `?next=${encodeURIComponent(safeNext)}` : '';
+    window.location.href = `${API_URL}/auth/${provider}/redirect${query}`;
 }
 
 const GoogleIcon = () => (
@@ -26,32 +28,33 @@ const AppleIcon = () => (
 
 interface Props {
     dividerLabel?: string;
+    next?: string | null;
 }
 
-export function SocialAuthButtons({ dividerLabel = 'Or continue with' }: Props) {
+export function SocialAuthButtons({ dividerLabel = 'Or continue with', next }: Props) {
     return (
         <>
             <div className="flex items-center my-6">
                 <div className="grow border-t border-gray-200" />
-                <span className="px-4 text-xs font-bold text-gray-400 uppercase tracking-wider">{dividerLabel}</span>
+                <span className="px-4 text-xs font-semibold text-gray-500 whitespace-nowrap">{dividerLabel}</span>
                 <div className="grow border-t border-gray-200" />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-3">
                 <button
                     type="button"
-                    onClick={() => handleSocialLogin('google')}
+                    onClick={() => handleSocialLogin('google', next)}
                     aria-label="Sign in with Google"
-                    className="flex items-center justify-center gap-2 h-12.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-green-950 font-bold transition-all shadow-sm active:scale-[0.98]"
+                    className="flex items-center justify-center gap-2.5 h-12 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 hover:border-gray-300 text-green-950 text-sm font-semibold transition-colors active:scale-[0.98] whitespace-nowrap"
                 >
                     <GoogleIcon />
                     Google
                 </button>
                 <button
                     type="button"
-                    onClick={() => handleSocialLogin('apple')}
+                    onClick={() => handleSocialLogin('apple', next)}
                     aria-label="Sign in with Apple"
-                    className="flex items-center justify-center gap-2 h-12.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-green-950 font-bold transition-all shadow-sm active:scale-[0.98]"
+                    className="flex items-center justify-center gap-2.5 h-12 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 hover:border-gray-300 text-green-950 text-sm font-semibold transition-colors active:scale-[0.98] whitespace-nowrap"
                 >
                     <AppleIcon />
                     Apple

@@ -19,7 +19,22 @@ class SocialAuthController extends Controller
 {
     use ApiResponse, \App\Traits\PhoneNormalization;
 
-    public function redirect(string $provider)
+    private function sanitizeNextPath(?string $next): ?string
+    {
+        if (!$next) {
+            return null;
+        }
+        $trimmed = trim($next);
+        if (!str_starts_with($trimmed, '/') || str_starts_with($trimmed, '//') || str_contains($trimmed, '\\')) {
+            return null;
+        }
+        if (preg_match('/^\/[a-zA-Z]+:/', $trimmed)) {
+            return null;
+        }
+        return $trimmed;
+    }
+
+    public function redirect(Request $request, string $provider)
     {
         if (!\in_array($provider, ['google', 'apple'])) {
             return $this->error('Provider not supported.', 'VALIDATION_FAILED', 422);
@@ -27,29 +42,46 @@ class SocialAuthController extends Controller
 
         $clientId = config("services.{$provider}.client_id");
         if (empty($clientId)) {
-            return $this->error(
-                ucfirst($provider) . ' sign-in is not configured yet.',
-                'PROVIDER_NOT_CONFIGURED',
-                503
-            );
+            $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:3000')), '/');
+            return redirect("{$frontendUrl}/social-callback?error=provider_not_configured");
         }
 
         try {
             /** @var AbstractProvider $driver */
-            $driver = Socialite::driver($provider);
-            return $driver->stateless()->redirect();
+            $driver = Socialite::driver($provider)->stateless();
+            $next = $this->sanitizeNextPath($request->query('next'));
+            if ($next) {
+                $state = rtrim(strtr(base64_encode(json_encode(['next' => $next])), '+/', '-_'), '=');
+                $driver->with(['state' => $state]);
+            }
+            return $driver->redirect();
         } catch (\Exception $e) {
             Log::error("Social redirect failed for {$provider}: " . $e->getMessage());
-            return $this->error('Sign-in is temporarily unavailable. Please try again.', 'AUTH_FAILED', 503);
+            $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:3000')), '/');
+            return redirect("{$frontendUrl}/social-callback?error=auth_failed");
         }
     }
 
-    public function callback(string $provider)
+    public function callback(Request $request, string $provider)
     {
-        $frontendUrl = rtrim(env('FRONTEND_URL', 'http://localhost:3000'), '/');
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:3000')), '/');
 
         if (!\in_array($provider, ['google', 'apple'])) {
             return redirect("{$frontendUrl}/social-callback?error=unsupported_provider");
+        }
+
+        if ($request->query('error')) {
+            $err = $request->query('error') === 'access_denied' ? 'access_denied' : 'auth_failed';
+            return redirect("{$frontendUrl}/social-callback?error={$err}");
+        }
+
+        $next = null;
+        $rawState = $request->query('state');
+        if (is_string($rawState) && $rawState !== '') {
+            $decoded = json_decode(base64_decode(strtr($rawState, '-_', '+/')), true);
+            if (is_array($decoded) && isset($decoded['next']) && is_string($decoded['next'])) {
+                $next = $this->sanitizeNextPath($decoded['next']);
+            }
         }
 
         try {
@@ -70,26 +102,35 @@ class SocialAuthController extends Controller
 
             if ($user) {
                 $user->update([
-                    'provider_name' => $provider,
-                    'provider_id'   => $socialUser->getId(),
+                    'provider_name'     => $provider,
+                    'provider_id'       => $socialUser->getId(),
+                    'email_verified'    => true,
+                    'email_verified_at' => $user->email_verified_at ?? now(),
                 ]);
             } else {
                 $user = User::create([
-                    'name'          => $socialUser->getName() ?? 'User',
-                    'email'         => $socialUser->getEmail(),
-                    'provider_name' => $provider,
-                    'provider_id'   => $socialUser->getId(),
-                    'password'      => Hash::make(Str::random(24)),
-                    'avatar_url'    => $socialUser->getAvatar(),
-                    'phone_verified' => false,
+                    'name'              => $socialUser->getName() ?? 'User',
+                    'email'             => $socialUser->getEmail(),
+                    'provider_name'     => $provider,
+                    'provider_id'       => $socialUser->getId(),
+                    'password'          => Hash::make(Str::random(24)),
+                    'avatar_url'        => $socialUser->getAvatar(),
+                    'email_verified'    => true,
+                    'email_verified_at' => now(),
+                    'phone_verified'    => false,
                 ]);
             }
         }
 
         $token              = $user->createToken('auth_token')->plainTextToken;
         $requiresCompletion = ($user->phone === null || $user->role === null) ? '1' : '0';
+        $query = http_build_query(array_filter([
+            'token'               => $token,
+            'requires_completion' => $requiresCompletion,
+            'next'                => $next,
+        ], fn ($v) => $v !== null && $v !== ''));
 
-        return redirect("{$frontendUrl}/social-callback?token={$token}&requires_completion={$requiresCompletion}");
+        return redirect("{$frontendUrl}/social-callback?{$query}");
     }
 
     public function completeProfile(Request $request): JsonResponse
