@@ -7,7 +7,12 @@ import { Loader2, MailCheck, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
 import { motion } from 'framer-motion';
 import { ApiResponse } from '@/types';
-import { Logo } from '@/components/shared/Logo';
+import {
+    AuthFormShell,
+    authPrimaryBtnClass,
+    authErrorBannerClass,
+    authSuccessBannerClass,
+} from '@/components/auth/AuthFormShell';
 import { AuthCinematicSide } from '@/components/auth/AuthCinematicSide';
 
 export default function VerifyEmailPage() {
@@ -53,93 +58,81 @@ export default function VerifyEmailPage() {
     };
 
     return (
-        <div className="min-h-screen w-full flex">
+        <div className="min-h-screen w-full flex bg-[#F3F8F4]">
             <AuthCinematicSide />
 
-            <motion.div
-                className="w-full lg:w-1/2 flex flex-col justify-center items-center px-6 py-12 lg:px-14 bg-[#FAFAF8]"
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.4 }}
-            >
-                <div className="w-full max-w-md">
-                    {/* Mobile logo */}
-                    <div className="lg:hidden flex flex-col items-center mb-10">
-                        <Logo variant="icon" width={64} height={64} className="mb-4" />
-                        <h1 className="text-2xl font-black text-green-950">Soko Mtaa</h1>
+            <AuthFormShell ariaLabel="Email verification">
+                <div className="mb-7 text-center sm:text-left">
+                    <div className="w-11 h-11 rounded-2xl bg-brand-50/90 border border-brand-200/70 flex items-center justify-center text-brand-700 mb-4 mx-auto sm:mx-0 shadow-[0_4px_12px_-6px_rgba(22,101,52,0.28)]">
+                        <MailCheck size={20} />
                     </div>
+                    <h2 className="text-[1.75rem] sm:text-[2rem] font-bold text-green-950 tracking-[-0.025em] leading-tight mb-2">
+                        Check your inbox
+                    </h2>
+                    <p className="text-[15px] text-green-950/65 leading-relaxed">
+                        A verification email has been sent to{' '}
+                        <span className="font-semibold text-green-950">{user?.email}</span>. Click the link
+                        inside to activate your account.
+                    </p>
+                    <p className="text-green-950/55 text-sm mt-2">The link expires in 60 minutes.</p>
+                </div>
 
-                    <div className="mb-10 lg:text-left text-center">
-                        <div className="flex items-center lg:justify-start justify-center gap-2 mb-2">
-                            <MailCheck size={18} className="text-brand-600" />
-                            <span className="text-xs font-bold text-brand-600 uppercase tracking-widest">
-                                Email Verification
-                            </span>
-                        </div>
-                        <h2 className="text-3xl font-black text-green-950 mb-3">Check your inbox</h2>
-                        <p className="text-text-secondary">
-                            A verification email has been sent to{' '}
-                            <span className="font-bold text-green-900">{user?.email}</span>. Click the link
-                            inside to activate your account.
-                        </p>
-                        <p className="text-text-secondary text-sm mt-2">The link expires in 60 minutes.</p>
-                    </div>
-
-                    {/* Error */}
-                    {error && (
-                        <motion.div
-                            initial={{ opacity: 0, y: -8 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="mb-6 flex items-start gap-3 bg-red-50 text-red-700 p-4 rounded-xl text-sm border border-red-100"
-                        >
-                            <span className="text-red-400 mt-0.5">⚠</span>
-                            <span className="font-medium">{error}</span>
-                        </motion.div>
-                    )}
-
-                    {/* Success */}
-                    {resendMessage && (
-                        <motion.div
-                            initial={{ opacity: 0, y: -8 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="mb-6 bg-green-50 text-green-700 p-4 rounded-xl text-sm border border-green-100 font-medium flex gap-3"
-                        >
-                            <CheckCircle2 size={18} className="text-green-500 shrink-0 mt-0.5" />
-                            {resendMessage}
-                        </motion.div>
-                    )}
-
-                    {/* Resend Button */}
-                    <button
-                        onClick={handleResend}
-                        disabled={resendLoading || cooldown > 0}
-                        data-testid="resend-button"
-                        className="w-full h-[54px] bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-black text-base rounded-xl shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                {/* Error */}
+                {error && (
+                    <motion.div
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className={`mb-5 ${authErrorBannerClass}`}
+                        role="alert"
                     >
-                        {resendLoading ? (
-                            <Loader2 className="animate-spin" size={20} />
-                        ) : cooldown > 0 ? (
-                            `Resend in ${cooldown}s`
-                        ) : (
-                            <>
-                                Resend Email
-                                <ArrowRight size={18} />
-                            </>
-                        )}
-                    </button>
+                        <span>{error}</span>
+                    </motion.div>
+                )}
 
-                    <p className="text-center text-sm text-gray-400 mt-6">
+                {/* Success */}
+                {resendMessage && (
+                    <motion.div
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className={`mb-5 ${authSuccessBannerClass}`}
+                    >
+                        <CheckCircle2 size={17} className="text-brand-600 shrink-0 mt-0.5" />
+                        <span>{resendMessage}</span>
+                    </motion.div>
+                )}
+
+                {/* Resend Button */}
+                <button
+                    onClick={handleResend}
+                    disabled={resendLoading || cooldown > 0}
+                    data-testid="resend-button"
+                    className={`${authPrimaryBtnClass} tabular-nums`}
+                >
+                    {resendLoading ? (
+                        <Loader2 className="animate-spin" size={20} />
+                    ) : cooldown > 0 ? (
+                        `Resend in ${cooldown}s`
+                    ) : (
+                        <>
+                            <span>Resend email</span>
+                            <ArrowRight size={17} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+                        </>
+                    )}
+                </button>
+
+                <div className="mt-7 pt-5 border-t border-[#0A3D1F]/[0.08] text-center">
+                    <p className="text-sm text-green-950/65">
                         Already verified?{' '}
                         <button
                             type="button"
                             onClick={() => router.push('/login')}
-                            className="text-brand-600 font-black hover:underline"
+                            className="text-brand-700 font-semibold hover:text-brand-800 hover:underline underline-offset-2 transition-colors"
                         >
                             Sign in
                         </button>
                     </p>
                 </div>
-            </motion.div>
+            </AuthFormShell>
         </div>
     );
 }

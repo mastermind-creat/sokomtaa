@@ -35,9 +35,11 @@ export function SocialAuthButtons({ dividerLabel = 'Or continue with', next }: P
     return (
         <>
             <div className="flex items-center my-6">
-                <div className="grow border-t border-gray-200" />
-                <span className="px-4 text-xs font-semibold text-gray-500 whitespace-nowrap">{dividerLabel}</span>
-                <div className="grow border-t border-gray-200" />
+                <div className="grow h-px bg-gradient-to-r from-transparent via-[#0A3D1F]/14 to-[#0A3D1F]/14" />
+                <span className="px-3.5 text-xs font-semibold text-green-950/55 tracking-wide whitespace-nowrap">
+                    {dividerLabel}
+                </span>
+                <div className="grow h-px bg-gradient-to-l from-transparent via-[#0A3D1F]/14 to-[#0A3D1F]/14" />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -45,7 +47,7 @@ export function SocialAuthButtons({ dividerLabel = 'Or continue with', next }: P
                     type="button"
                     onClick={() => handleSocialLogin('google', next)}
                     aria-label="Sign in with Google"
-                    className="flex items-center justify-center gap-2.5 h-12 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 hover:border-gray-300 text-green-950 text-sm font-semibold transition-colors active:scale-[0.98] whitespace-nowrap"
+                    className="flex items-center justify-center gap-2.5 h-[48px] rounded-xl border border-[#0A3D1F]/12 bg-white/75 backdrop-blur-md hover:bg-white hover:border-[#0A3D1F]/22 shadow-[0_2px_8px_-4px_rgba(7,33,18,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] hover:shadow-[0_6px_16px_-8px_rgba(7,33,18,0.2)] text-green-950 text-sm font-semibold transition-all duration-200 active:scale-[0.98] whitespace-nowrap focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/15"
                 >
                     <GoogleIcon />
                     Google
@@ -54,7 +56,7 @@ export function SocialAuthButtons({ dividerLabel = 'Or continue with', next }: P
                     type="button"
                     onClick={() => handleSocialLogin('apple', next)}
                     aria-label="Sign in with Apple"
-                    className="flex items-center justify-center gap-2.5 h-12 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 hover:border-gray-300 text-green-950 text-sm font-semibold transition-colors active:scale-[0.98] whitespace-nowrap"
+                    className="flex items-center justify-center gap-2.5 h-[48px] rounded-xl border border-[#0A3D1F]/12 bg-white/75 backdrop-blur-md hover:bg-white hover:border-[#0A3D1F]/22 shadow-[0_2px_8px_-4px_rgba(7,33,18,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] hover:shadow-[0_6px_16px_-8px_rgba(7,33,18,0.2)] text-green-950 text-sm font-semibold transition-all duration-200 active:scale-[0.98] whitespace-nowrap focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/15"
                 >
                     <AppleIcon />
                     Apple

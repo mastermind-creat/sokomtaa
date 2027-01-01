@@ -7,7 +7,15 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Loader2, Phone, Lock, ArrowRight, ShieldCheck, KeyRound, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Logo } from '@/components/shared/Logo';
+import {
+    AuthFormShell,
+    authLabelClass,
+    authInputClass,
+    authInputWithRightIconClass,
+    authOtpInputClass,
+    authPrimaryBtnClass,
+    authErrorBannerClass,
+} from '@/components/auth/AuthFormShell';
 import { AuthCinematicSide } from '@/components/auth/AuthCinematicSide';
 import TurnstileWidget from '@/components/shared/TurnstileWidget';
 
@@ -22,11 +30,15 @@ interface ResetPasswordForm {
 }
 
 const PasswordRequirement = ({ item, met }: { item: string; met: boolean }) => (
-    <div className="flex items-center gap-2">
-        <div className={`w-3.5 h-3.5 rounded-full flex items-center justify-center transition-colors ${met ? 'bg-green-100 text-green-600' : 'bg-gray-100 text-gray-400'}`}>
+    <div className="flex items-center gap-1.5">
+        <div
+            className={`w-3.5 h-3.5 rounded-full flex items-center justify-center transition-colors ${
+                met ? 'bg-emerald-100 text-brand-700' : 'bg-green-950/[0.06] text-green-950/35'
+            }`}
+        >
             {met ? <CheckCircle2 size={10} /> : <div className="w-1 h-1 rounded-full bg-current" />}
         </div>
-        <span className={`text-[10px] font-bold tracking-tight transition-colors ${met ? 'text-green-700' : 'text-gray-400'}`}>
+        <span className={`text-[11px] font-medium transition-colors ${met ? 'text-brand-800' : 'text-green-950/50'}`}>
             {item}
         </span>
     </div>
@@ -104,253 +116,283 @@ export default function ForgotPasswordPage() {
         }
     };
 
+    // suppress unused var lint in case router is referenced later
+    void router;
+
     return (
-        <div className="bg-white min-h-screen w-full flex">
+        <div className="min-h-screen w-full flex bg-[#F3F8F4]">
             {/* Left Panel — Cinematic Branding */}
             <AuthCinematicSide />
 
-            {/* Right Panel — Form */}
-            <div className="w-full lg:w-1/2 flex flex-col justify-center items-center px-6 py-12 lg:px-16 bg-white">
-                <div className="w-full max-w-md">
-                    {/* Mobile logo */}
-                    <div className="lg:hidden flex flex-col items-center mb-10">
-                        <Logo variant="icon" width={64} height={64} className="mb-4" />
-                        <h1 className="text-2xl font-black text-green-950">Soko Mtaa</h1>
-                    </div>
+            {/* Right Panel — Frosted Glass Form */}
+            <AuthFormShell ariaLabel="Password recovery">
+                <AnimatePresence mode="wait">
+                    {step === 1 && (
+                        <motion.div
+                            key="step1"
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -8 }}
+                            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                        >
+                            <div className="mb-7">
+                                <div className="w-11 h-11 rounded-2xl bg-brand-50/90 border border-brand-200/70 flex items-center justify-center text-brand-700 mb-4 shadow-[0_4px_12px_-6px_rgba(22,101,52,0.28)]">
+                                    <KeyRound size={20} />
+                                </div>
+                                <h2 className="text-[1.75rem] sm:text-[2rem] font-bold text-green-950 tracking-[-0.025em] leading-tight mb-1.5">
+                                    Forgot password?
+                                </h2>
+                                <p className="text-[15px] text-green-950/65 leading-relaxed">
+                                    Enter your registered phone number and we&apos;ll send a reset code via SMS.
+                                </p>
+                            </div>
 
-                    <AnimatePresence mode="wait">
-                        {step === 1 && (
-                            <motion.div
-                                key="step1"
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                exit={{ opacity: 0, x: -20 }}
-                                transition={{ duration: 0.3 }}
-                            >
-                                <div className="mb-10">
-                                    <div className="flex items-center gap-2 mb-2">
-                                        <KeyRound size={16} className="text-brand-600" />
-                                        <span className="text-xs font-bold text-brand-600 uppercase tracking-widest">Recovery</span>
+                            <form onSubmit={handleForgotSubmit(onForgotSubmit)} className="space-y-4">
+                                <div>
+                                    <label className={authLabelClass}>
+                                        Phone number
+                                    </label>
+                                    <div className="relative group">
+                                        <div className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-green-900/40 group-focus-within:text-brand-700 transition-colors">
+                                            <Phone size={17} />
+                                        </div>
+                                        <input
+                                            {...registerForgot('phone', {
+                                                required: 'Phone number is required',
+                                                pattern: {
+                                                    value: /^(?:\+254|254|0)?([17]\d{8})$/,
+                                                    message: 'Invalid Kenyan phone number format'
+                                                }
+                                            })}
+                                            className={authInputClass}
+                                            placeholder="07XXXXXXXX or +254..."
+                                            type="tel"
+                                            autoComplete="tel"
+                                        />
                                     </div>
-                                    <h2 className="text-3xl font-black text-green-950 mb-2">Forgot Password</h2>
-                                    <p className="text-text-secondary">Enter your registered phone number and we&apos;ll send you a reset code via SMS.</p>
+                                    {forgotErrors.phone && (
+                                        <p className="text-red-600 text-xs font-medium mt-1.5">{forgotErrors.phone.message}</p>
+                                    )}
                                 </div>
 
-                                <form onSubmit={handleForgotSubmit(onForgotSubmit)} className="space-y-5">
-                                    <div>
-                                        <label className="block text-sm font-bold text-green-900 mb-2">
-                                            Phone Number
-                                        </label>
-                                        <div className="relative">
-                                            <div className="absolute left-4 top-1/2 -translate-y-1/2 flex items-center justify-center w-5 h-5 text-brand-500">
-                                                <Phone size={18} />
-                                            </div>
-                                            <input
-                                                {...registerForgot('phone', {
-                                                    required: 'Phone number is required',
-                                                    pattern: {
-                                                        value: /^(?:\+254|254|0)?([17]\d{8})$/,
-                                                        message: 'Invalid Kenyan phone number format'
-                                                    }
-                                                })}
-                                                className="w-full h-[54px] pl-12 pr-4 rounded-xl border border-gray-200 bg-gray-50 text-green-950 placeholder:text-gray-400 text-base font-medium focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent focus:bg-white transition-all"
-                                                placeholder="07XXXXXXXX or +254..."
-                                                type="tel"
-                                            />
-                                        </div>
-                                        {forgotErrors.phone && <p className="text-red-500 text-xs font-medium mt-1.5">{forgotErrors.phone.message}</p>}
+                                {error && (
+                                    <div className={authErrorBannerClass} role="alert">
+                                        <span>{error}</span>
                                     </div>
+                                )}
 
-                                    {error && (
-                                        <div className="flex items-start gap-3 bg-red-50 text-red-700 p-4 rounded-xl text-sm border border-red-100">
-                                            <span className="text-red-400 mt-0.5">⚠</span>
-                                            <span className="font-medium">{error}</span>
-                                        </div>
-                                    )}
-
+                                <div className="pt-0.5">
                                     <TurnstileWidget
                                         onVerify={setTurnstileToken}
                                         onExpire={() => setTurnstileToken(null)}
                                         action="forgot-password"
                                     />
-
-                                    <button
-                                        disabled={isLoading || !turnstileToken}
-                                        className="w-full h-[54px] bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-black text-base rounded-xl shadow-md transition-all flex items-center justify-center gap-2 mt-2 disabled:opacity-60 disabled:cursor-not-allowed"
-                                        type="submit"
-                                    >
-                                        {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Send Reset Code'}
-                                    </button>
-                                </form>
-
-                                <div className="mt-8 text-center">
-                                    <Link href="/login" className="text-brand-600 font-black hover:underline text-sm flex items-center justify-center gap-2">
-                                        <ArrowRight size={16} className="rotate-180" /> Back to Login
-                                    </Link>
-                                </div>
-                            </motion.div>
-                        )}
-
-                        {step === 2 && (
-                            <motion.div
-                                key="step2"
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                exit={{ opacity: 0, x: -20 }}
-                                transition={{ duration: 0.3 }}
-                            >
-                                <div className="mb-10">
-                                    <div className="flex items-center gap-2 mb-2">
-                                        <ShieldCheck size={16} className="text-brand-600" />
-                                        <span className="text-xs font-bold text-brand-600 uppercase tracking-widest">Verification</span>
-                                    </div>
-                                    <h2 className="text-3xl font-black text-green-950 mb-2">Reset Password</h2>
-                                    <p className="text-text-secondary">We sent a 6-digit code to <span className="font-bold text-green-900">{phone}</span>.</p>
                                 </div>
 
-                                <form onSubmit={handleResetSubmit(onResetSubmit)} className="space-y-5">
-                                    <div>
-                                        <label className="block text-sm font-bold text-green-900 mb-2">Reset Code (OTP)</label>
+                                <button
+                                    disabled={isLoading || !turnstileToken}
+                                    className={`${authPrimaryBtnClass} mt-1`}
+                                    type="submit"
+                                >
+                                    {isLoading ? (
+                                        <Loader2 className="animate-spin" size={20} />
+                                    ) : (
+                                        <>
+                                            <span>Send reset code</span>
+                                            <ArrowRight size={17} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+                                        </>
+                                    )}
+                                </button>
+                            </form>
+
+                            <div className="mt-7 pt-5 border-t border-[#0A3D1F]/[0.08] text-center">
+                                <Link
+                                    href="/login"
+                                    className="text-brand-700 font-semibold hover:text-brand-800 hover:underline underline-offset-2 text-sm inline-flex items-center justify-center gap-1.5 transition-colors"
+                                >
+                                    <ArrowRight size={15} className="rotate-180" />
+                                    Back to sign in
+                                </Link>
+                            </div>
+                        </motion.div>
+                    )}
+
+                    {step === 2 && (
+                        <motion.div
+                            key="step2"
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -8 }}
+                            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                        >
+                            <div className="mb-7">
+                                <div className="w-11 h-11 rounded-2xl bg-brand-50/90 border border-brand-200/70 flex items-center justify-center text-brand-700 mb-4 shadow-[0_4px_12px_-6px_rgba(22,101,52,0.28)]">
+                                    <ShieldCheck size={20} />
+                                </div>
+                                <h2 className="text-[1.75rem] sm:text-[2rem] font-bold text-green-950 tracking-[-0.025em] leading-tight mb-1.5">
+                                    Reset password
+                                </h2>
+                                <p className="text-[15px] text-green-950/65 leading-relaxed">
+                                    Enter the 6-digit code sent to <span className="font-semibold text-green-950 tabular-nums">{phone}</span>.
+                                </p>
+                            </div>
+
+                            <form onSubmit={handleResetSubmit(onResetSubmit)} className="space-y-4">
+                                <div>
+                                    <label className={authLabelClass}>Reset code (OTP)</label>
+                                    <input
+                                        {...registerReset('otp', {
+                                            required: 'Code is required',
+                                            minLength: { value: 6, message: 'Code must be 6 digits' }
+                                        })}
+                                        className={authOtpInputClass}
+                                        placeholder="••••••"
+                                        maxLength={6}
+                                        inputMode="numeric"
+                                    />
+                                    {resetErrors.otp && (
+                                        <p className="text-red-600 text-xs font-medium mt-1.5 text-center">{resetErrors.otp.message}</p>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <label className={authLabelClass}>New password</label>
+                                    <div className="relative group">
+                                        <div className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-green-900/40 group-focus-within:text-brand-700 transition-colors">
+                                            <Lock size={17} />
+                                        </div>
                                         <input
-                                            {...registerReset('otp', {
-                                                required: 'Code is required',
-                                                minLength: { value: 6, message: 'Code must be 6 digits' }
+                                            {...registerReset('password', {
+                                                required: 'Password is required',
+                                                minLength: { value: 8, message: 'Password must be at least 8 characters' },
+                                                pattern: {
+                                                    value: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/,
+                                                    message: 'Password must include uppercase, lowercase, number and special character'
+                                                }
                                             })}
-                                            className="w-full h-[54px] px-4 rounded-xl border border-gray-200 bg-gray-50 text-green-950 placeholder:text-gray-400 text-center tracking-[0.5em] text-xl font-bold focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent focus:bg-white transition-all"
-                                            placeholder="••••••"
-                                            maxLength={6}
+                                            className={authInputWithRightIconClass}
+                                            placeholder="Create a strong password"
+                                            type={showPassword ? 'text' : 'password'}
+                                            autoComplete="new-password"
                                         />
-                                        {resetErrors.otp && <p className="text-red-500 text-xs font-medium mt-1.5 text-center">{resetErrors.otp.message}</p>}
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPassword(!showPassword)}
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-green-900/45 hover:text-brand-700 hover:bg-brand-50/70 transition-colors"
+                                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                                        >
+                                            {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                                        </button>
                                     </div>
 
-                                    <div>
-                                        <label className="block text-sm font-bold text-green-900 mb-2">New Password</label>
-                                        <div className="relative">
-                                            <div className="absolute left-4 top-1/2 -translate-y-1/2 flex items-center justify-center w-5 h-5 text-brand-500">
-                                                <Lock size={18} />
-                                            </div>
-                                            <input
-                                                {...registerReset('password', {
-                                                    required: 'Password is required',
-                                                    minLength: { value: 8, message: 'Password must be at least 8 characters' },
-                                                    pattern: {
-                                                        value: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/,
-                                                        message: 'Password must include uppercase, lowercase, number and special character'
-                                                    }
+                                    {password && (
+                                        <div className="mt-2.5 space-y-2">
+                                            <div className="flex gap-1.5 h-1.5">
+                                                {[1, 2, 3, 4].map((level) => {
+                                                    const strength = getStrength(password);
+                                                    const colors = ['bg-red-500', 'bg-orange-500', 'bg-amber-500', 'bg-brand-600'];
+                                                    return (
+                                                        <div
+                                                            key={level}
+                                                            className={`flex-1 rounded-full transition-all duration-300 ${
+                                                                level <= strength ? colors[strength - 1] : 'bg-green-950/10'
+                                                            }`}
+                                                        />
+                                                    );
                                                 })}
-                                                className="w-full h-[54px] pl-12 pr-12 rounded-xl border border-gray-200 bg-gray-50 text-green-950 placeholder:text-gray-400 text-base font-medium focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent focus:bg-white transition-all"
-                                                placeholder="••••••••"
-                                                type={showPassword ? 'text' : 'password'}
-                                            />
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowPassword(!showPassword)}
-                                                className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                                            >
-                                                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                                            </button>
-                                        </div>
-
-                                        {/* Password strength checker */}
-                                        {password && (
-                                            <div className="mt-3 space-y-2">
-                                                <div className="flex gap-1 h-1">
-                                                    {[1, 2, 3, 4].map((level) => {
-                                                        const strength = getStrength(password);
-                                                        const colors = ['bg-red-500', 'bg-orange-500', 'bg-yellow-500', 'bg-green-500'];
-                                                        return (
-                                                            <div
-                                                                key={level}
-                                                                className={`flex-1 rounded-full transition-all duration-500 ${level <= strength ? colors[strength - 1] : 'bg-gray-100'
-                                                                    }`}
-                                                            />
-                                                        );
-                                                    })}
-                                                </div>
-                                                <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-                                                    <PasswordRequirement item="8+ characters" met={password.length >= 8} />
-                                                    <PasswordRequirement item="Upper & lowercase" met={/[a-z]/.test(password) && /[A-Z]/.test(password)} />
-                                                    <PasswordRequirement item="At least one number" met={/\d/.test(password)} />
-                                                    <PasswordRequirement item="Special character" met={/[@$!%*?&]/.test(password)} />
-                                                </div>
                                             </div>
-                                        )}
-
-                                        {resetErrors.password && <p className="text-red-500 text-xs font-medium mt-1.5">{resetErrors.password.message}</p>}
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-sm font-bold text-green-900 mb-2">Confirm Password</label>
-                                        <div className="relative">
-                                            <div className="absolute left-4 top-1/2 -translate-y-1/2 flex items-center justify-center w-5 h-5 text-brand-500">
-                                                <Lock size={18} />
+                                            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                                                <PasswordRequirement item="8+ characters" met={password.length >= 8} />
+                                                <PasswordRequirement item="Upper & lowercase" met={/[a-z]/.test(password) && /[A-Z]/.test(password)} />
+                                                <PasswordRequirement item="At least one number" met={/\d/.test(password)} />
+                                                <PasswordRequirement item="Special character" met={/[@$!%*?&]/.test(password)} />
                                             </div>
-                                            <input
-                                                {...registerReset('password_confirmation', {
-                                                    required: 'Please confirm your password',
-                                                    validate: value => value === password || 'Passwords do not match'
-                                                })}
-                                                className="w-full h-[54px] pl-12 pr-4 rounded-xl border border-gray-200 bg-gray-50 text-green-950 placeholder:text-gray-400 text-base font-medium focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent focus:bg-white transition-all"
-                                                placeholder="••••••••"
-                                                type={showPassword ? 'text' : 'password'}
-                                            />
-                                        </div>
-                                        {resetErrors.password_confirmation && <p className="text-red-500 text-xs font-medium mt-1.5">{resetErrors.password_confirmation.message}</p>}
-                                    </div>
-
-                                    {error && (
-                                        <div className="flex items-start gap-3 bg-red-50 text-red-700 p-4 rounded-xl text-sm border border-red-100">
-                                            <span className="text-red-400 mt-0.5">⚠</span>
-                                            <span className="font-medium">{error}</span>
                                         </div>
                                     )}
 
-                                    <button
-                                        disabled={isLoading || getStrength(password ?? '') < 4}
-                                        className="w-full h-[54px] bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-black text-base rounded-xl shadow-md transition-all flex items-center justify-center gap-2 mt-4 disabled:opacity-60 disabled:cursor-not-allowed"
-                                        type="submit"
-                                    >
-                                        {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Save New Password'}
-                                    </button>
-                                </form>
-
-                                <div className="mt-6 text-center">
-                                    <button
-                                        onClick={() => setStep(1)}
-                                        className="text-text-secondary text-sm font-bold hover:text-brand-600 transition-colors"
-                                    >
-                                        Didn&apos;t receive the code? Try again
-                                    </button>
+                                    {resetErrors.password && (
+                                        <p className="text-red-600 text-xs font-medium mt-1.5">{resetErrors.password.message}</p>
+                                    )}
                                 </div>
-                            </motion.div>
-                        )}
 
-                        {step === 3 && (
-                            <motion.div
-                                key="step3"
-                                initial={{ opacity: 0, scale: 0.95 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                className="text-center"
-                            >
-                                <div className="w-20 h-20 bg-green-50 rounded-full flex items-center justify-center mx-auto mb-6">
-                                    <CheckCircle2 size={40} className="text-brand-600" />
+                                <div>
+                                    <label className={authLabelClass}>Confirm password</label>
+                                    <div className="relative group">
+                                        <div className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-green-900/40 group-focus-within:text-brand-700 transition-colors">
+                                            <Lock size={17} />
+                                        </div>
+                                        <input
+                                            {...registerReset('password_confirmation', {
+                                                required: 'Please confirm your password',
+                                                validate: value => value === password || 'Passwords do not match'
+                                            })}
+                                            className={authInputClass}
+                                            placeholder="Repeat your password"
+                                            type={showPassword ? 'text' : 'password'}
+                                            autoComplete="new-password"
+                                        />
+                                    </div>
+                                    {resetErrors.password_confirmation && (
+                                        <p className="text-red-600 text-xs font-medium mt-1.5">{resetErrors.password_confirmation.message}</p>
+                                    )}
                                 </div>
-                                <h2 className="text-3xl font-black text-green-950 mb-3">Password Reset!</h2>
-                                <p className="text-text-secondary mb-8 leading-relaxed">
-                                    Your password has been successfully reset. You can now use your new password to log in to your account.
-                                </p>
 
-                                <Link
-                                    href="/login"
-                                    className="w-full h-[54px] bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-black text-base rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
+                                {error && (
+                                    <div className={authErrorBannerClass} role="alert">
+                                        <span>{error}</span>
+                                    </div>
+                                )}
+
+                                <button
+                                    disabled={isLoading || getStrength(password ?? '') < 4}
+                                    className={`${authPrimaryBtnClass} mt-1`}
+                                    type="submit"
                                 >
-                                    Proceed to Login <ArrowRight size={18} />
-                                </Link>
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
-                </div>
-            </div>
+                                    {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Save new password'}
+                                </button>
+                            </form>
+
+                            <div className="mt-6 pt-5 border-t border-[#0A3D1F]/[0.08] text-center">
+                                <button
+                                    type="button"
+                                    onClick={() => setStep(1)}
+                                    className="text-green-950/65 text-sm font-semibold hover:text-brand-700 transition-colors"
+                                >
+                                    Didn&apos;t receive the code? Try again
+                                </button>
+                            </div>
+                        </motion.div>
+                    )}
+
+                    {step === 3 && (
+                        <motion.div
+                            key="step3"
+                            initial={{ opacity: 0, scale: 0.97 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                            className="text-center py-2"
+                        >
+                            <div className="w-16 h-16 bg-emerald-50 border border-emerald-200/70 rounded-2xl flex items-center justify-center mx-auto mb-5 shadow-[0_8px_20px_-8px_rgba(22,101,52,0.28)]">
+                                <CheckCircle2 size={32} className="text-brand-600" />
+                            </div>
+                            <h2 className="text-[1.75rem] font-bold text-green-950 tracking-[-0.025em] mb-2">
+                                Password updated
+                            </h2>
+                            <p className="text-[15px] text-green-950/65 mb-7 leading-relaxed">
+                                Your password has been reset. You can now sign in with your new password.
+                            </p>
+
+                            <Link
+                                href="/login"
+                                className={authPrimaryBtnClass}
+                            >
+                                <span>Proceed to sign in</span>
+                                <ArrowRight size={17} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+                            </Link>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+            </AuthFormShell>
         </div>
     );
 }

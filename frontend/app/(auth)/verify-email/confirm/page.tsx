@@ -5,7 +5,11 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { Loader2, CheckCircle2, XCircle, MailCheck } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { AuthCinematicSide } from '@/components/auth/AuthCinematicSide';
-import { Logo } from '@/components/shared/Logo';
+import {
+    AuthFormShell,
+    authPrimaryBtnClass,
+    authSecondaryBtnClass,
+} from '@/components/auth/AuthFormShell';
 import { useAuthStore } from '@/store/authStore';
 
 type Status = 'loading' | 'success' | 'error' | 'already_verified';
@@ -72,96 +76,88 @@ function VerifyEmailConfirmContent() {
     };
 
     return (
-        <div className="min-h-screen w-full flex">
+        <div className="min-h-screen w-full flex bg-[#F3F8F4]">
             <AuthCinematicSide />
 
-            <motion.div
-                className="w-full lg:w-1/2 flex flex-col justify-center items-center px-6 py-12 lg:px-14 bg-[#FAFAF8]"
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.4 }}
-            >
-                <div className="w-full max-w-md">
-                    <div className="lg:hidden flex flex-col items-center mb-10">
-                        <Logo variant="icon" width={64} height={64} className="mb-4" />
-                        <h1 className="text-2xl font-black text-green-950">Soko Mtaa</h1>
-                    </div>
+            <AuthFormShell ariaLabel="Email confirmation">
+                <div className="text-center space-y-6 py-2">
+                    {status === 'loading' && (
+                        <>
+                            <div className="w-16 h-16 bg-brand-50/90 border border-brand-200/70 rounded-2xl flex items-center justify-center mx-auto shadow-[0_6px_16px_-8px_rgba(22,101,52,0.28)]">
+                                <Loader2 size={30} className="text-brand-600 animate-spin" />
+                            </div>
+                            <div>
+                                <h2 className="text-2xl font-bold text-green-950 tracking-[-0.02em] mb-1.5">
+                                    Verifying your email...
+                                </h2>
+                                <p className="text-[15px] text-green-950/65">Please wait a moment.</p>
+                            </div>
+                        </>
+                    )}
 
-                    <div className="text-center space-y-6">
-                        {status === 'loading' && (
-                            <>
-                                <div className="w-20 h-20 bg-brand-50 rounded-full flex items-center justify-center mx-auto">
-                                    <Loader2 size={36} className="text-brand-600 animate-spin" />
-                                </div>
-                                <div>
-                                    <h2 className="text-2xl font-black text-green-950 mb-2">Verifying your email...</h2>
-                                    <p className="text-text-secondary">Please wait a moment.</p>
-                                </div>
-                            </>
-                        )}
+                    {(status === 'success' || status === 'already_verified') && (
+                        <>
+                            <motion.div
+                                initial={{ scale: 0.8, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                                className="w-16 h-16 bg-emerald-50 border border-emerald-200/70 rounded-2xl flex items-center justify-center mx-auto shadow-[0_8px_20px_-8px_rgba(22,101,52,0.28)]"
+                            >
+                                <CheckCircle2 size={32} className="text-brand-600" />
+                            </motion.div>
+                            <div>
+                                <h2 className="text-2xl font-bold text-green-950 tracking-[-0.02em] mb-1.5">
+                                    {status === 'already_verified' ? 'Already verified' : 'Email verified'}
+                                </h2>
+                                <p className="text-[15px] text-green-950/65">{message}</p>
+                                <p className="text-green-950/55 text-sm mt-2">
+                                    Your account is ready. Please sign in to continue.
+                                </p>
+                            </div>
+                            <button
+                                onClick={handleSignIn}
+                                className={authPrimaryBtnClass}
+                            >
+                                <MailCheck size={17} />
+                                <span>Sign in to your account</span>
+                            </button>
+                        </>
+                    )}
 
-                        {(status === 'success' || status === 'already_verified') && (
-                            <>
-                                <motion.div
-                                    initial={{ scale: 0.5, opacity: 0 }}
-                                    animate={{ scale: 1, opacity: 1 }}
-                                    transition={{ type: 'spring', stiffness: 200 }}
-                                    className="w-20 h-20 bg-green-50 rounded-full flex items-center justify-center mx-auto"
+                    {status === 'error' && (
+                        <>
+                            <motion.div
+                                initial={{ scale: 0.8, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                                className="w-16 h-16 bg-red-50 border border-red-200/70 rounded-2xl flex items-center justify-center mx-auto shadow-[0_8px_20px_-8px_rgba(220,38,38,0.2)]"
+                            >
+                                <XCircle size={32} className="text-red-500" />
+                            </motion.div>
+                            <div>
+                                <h2 className="text-2xl font-bold text-green-950 tracking-[-0.02em] mb-1.5">
+                                    Verification failed
+                                </h2>
+                                <p className="text-[15px] text-green-950/65">{message}</p>
+                            </div>
+                            <div className="space-y-3">
+                                <button
+                                    onClick={() => router.push('/verify-email')}
+                                    className={authPrimaryBtnClass}
                                 >
-                                    <CheckCircle2 size={40} className="text-green-500" />
-                                </motion.div>
-                                <div>
-                                    <h2 className="text-2xl font-black text-green-950 mb-2">
-                                        {status === 'already_verified' ? 'Already Verified' : 'Email Verified!'}
-                                    </h2>
-                                    <p className="text-text-secondary">{message}</p>
-                                    <p className="text-text-secondary text-sm mt-2">
-                                        Your account is ready. Please sign in to continue.
-                                    </p>
-                                </div>
+                                    Request new verification email
+                                </button>
                                 <button
                                     onClick={handleSignIn}
-                                    className="w-full h-[54px] bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-black text-base rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
+                                    className={authSecondaryBtnClass}
                                 >
-                                    <MailCheck size={18} />
-                                    Sign In to Your Account
+                                    Go to sign in
                                 </button>
-                            </>
-                        )}
-
-                        {status === 'error' && (
-                            <>
-                                <motion.div
-                                    initial={{ scale: 0.5, opacity: 0 }}
-                                    animate={{ scale: 1, opacity: 1 }}
-                                    transition={{ type: 'spring', stiffness: 200 }}
-                                    className="w-20 h-20 bg-red-50 rounded-full flex items-center justify-center mx-auto"
-                                >
-                                    <XCircle size={40} className="text-red-500" />
-                                </motion.div>
-                                <div>
-                                    <h2 className="text-2xl font-black text-green-950 mb-2">Verification Failed</h2>
-                                    <p className="text-text-secondary">{message}</p>
-                                </div>
-                                <div className="space-y-3">
-                                    <button
-                                        onClick={() => router.push('/verify-email')}
-                                        className="w-full h-[54px] bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-black text-base rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
-                                    >
-                                        Request New Verification Email
-                                    </button>
-                                    <button
-                                        onClick={handleSignIn}
-                                        className="w-full h-[54px] bg-gray-100 hover:bg-gray-200 active:scale-[0.98] text-gray-700 font-black text-base rounded-xl transition-all"
-                                    >
-                                        Go to Sign In
-                                    </button>
-                                </div>
-                            </>
-                        )}
-                    </div>
+                            </div>
+                        </>
+                    )}
                 </div>
-            </motion.div>
+            </AuthFormShell>
         </div>
     );
 }
@@ -170,9 +166,9 @@ export default function VerifyEmailConfirmPage() {
     return (
         <Suspense
             fallback={
-                <div className="min-h-screen w-full bg-[#FAFAF8] flex flex-col items-center justify-center gap-4">
+                <div className="min-h-screen w-full bg-[#F3F8F4] flex flex-col items-center justify-center gap-4">
                     <Loader2 size={36} className="text-brand-600 animate-spin" />
-                    <p className="text-text-secondary">Verifying your email...</p>
+                    <p className="text-green-950/65">Verifying your email...</p>
                 </div>
             }
         >

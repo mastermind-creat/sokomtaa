@@ -1,5 +1,10 @@
 {
-  "/api/[...path]/route": "app/api/[...path]/route.js",
-  "/page": "app/page.js",
-  "/admin/delivery-settings/page": "app/admin/delivery-settings/page.js"
+  "/(auth)/login/page": "app/(auth)/login/page.js",
+  "/(auth)/register/page": "app/(auth)/register/page.js",
+  "/(auth)/forgot-password/page": "app/(auth)/forgot-password/page.js",
+  "/(auth)/verify/page": "app/(auth)/verify/page.js",
+  "/(auth)/verify-email/page": "app/(auth)/verify-email/page.js",
+  "/(auth)/verify-email/confirm/page": "app/(auth)/verify-email/confirm/page.js",
+  "/(auth)/complete-profile/page": "app/(auth)/complete-profile/page.js",
+  "/(auth)/social-callback/page": "app/(auth)/social-callback/page.js"
 }

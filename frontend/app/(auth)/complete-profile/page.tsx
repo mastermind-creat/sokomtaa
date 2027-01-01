@@ -10,7 +10,13 @@ import { useAuthStore } from '@/store/authStore';
 import { normalizePhoneNumber, handleApiError } from '@/lib/utils';
 import { getPostAuthRoute, appendNextParam } from '@/lib/authRedirect';
 import { ApiResponse, User } from '@/types';
-import { Logo } from '@/components/shared/Logo';
+import {
+    AuthFormShell,
+    authLabelClass,
+    authInputClass,
+    authPrimaryBtnClass,
+    authErrorBannerClass,
+} from '@/components/auth/AuthFormShell';
 import { AuthCinematicSide, AuthCanvasRole } from '@/components/auth/AuthCinematicSide';
 
 interface CompleteProfileForm {
@@ -65,111 +71,114 @@ function CompleteProfileInner() {
     ] as const;
 
     return (
-        <div className="bg-white min-h-screen w-full flex">
+        <div className="min-h-screen w-full flex bg-[#F3F8F4]">
             <AuthCinematicSide
                 activeRole={selectedRole}
                 onRoleSelect={(r) => setValue('role', r)}
             />
 
-            <motion.div
-                className="w-full lg:w-[48%] xl:w-[50%] flex flex-col justify-center items-center px-6 py-12 lg:px-16 bg-white"
-                initial={{ opacity: 0, x: 16 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.35 }}
-            >
-                <div className="w-full max-w-md">
-                    <div className="lg:hidden flex flex-col items-center mb-8">
-                        <Logo variant="icon" width={56} height={56} className="mb-3" />
-                    </div>
+            <AuthFormShell maxWidthClassName="max-w-[492px]" ariaLabel="Complete your profile">
+                <div className="mb-7">
+                    <h2 className="text-[1.75rem] sm:text-[2rem] font-bold text-green-950 tracking-[-0.025em] leading-tight mb-1.5">
+                        Complete your profile
+                    </h2>
+                    <p className="text-[15px] text-green-950/65 leading-relaxed">
+                        {user?.name ? `Welcome, ${user.name}! ` : 'Welcome! '}
+                        Add your Kenyan phone number and choose how you will use Soko Mtaa.
+                    </p>
+                </div>
 
-                    <div className="mb-8">
-                        <p className="text-xs font-semibold text-brand-700 mb-2">Final step</p>
-                        <h2 className="text-3xl font-bold text-green-950 tracking-tight mb-2">
-                            Complete your profile
-                        </h2>
-                        <p className="text-[15px] text-text-secondary">
-                            {user?.name ? `Welcome, ${user.name}! ` : 'Welcome! '}
-                            Add your Kenyan phone number and choose how you will use Soko Mtaa.
-                        </p>
-                    </div>
-
-                    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-                        <div>
-                            <label className="block text-sm font-semibold text-green-950 mb-2">Phone number</label>
-                            <div className="relative">
-                                <div className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">
-                                    <Phone size={18} />
-                                </div>
-                                <input
-                                    {...register('phone', {
-                                        required: 'Phone number is required',
-                                        pattern: {
-                                            value: /^(?:\+254|254|0)?([17]\d{8})$/,
-                                            message: 'Invalid Kenyan phone number format',
-                                        },
-                                    })}
-                                    className="w-full h-[52px] pl-12 pr-4 rounded-xl border border-gray-200 bg-gray-50/70 text-green-950 placeholder:text-gray-400 text-base focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent focus:bg-white transition-all"
-                                    placeholder="07XXXXXXXX or +254..."
-                                    type="tel"
-                                    autoComplete="tel"
-                                />
+                <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+                    <div>
+                        <label className={authLabelClass}>Phone number</label>
+                        <div className="relative group">
+                            <div className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-green-900/40 group-focus-within:text-brand-700 transition-colors">
+                                <Phone size={17} />
                             </div>
-                            {errors.phone && (
-                                <p className="text-red-600 text-xs font-medium mt-1.5">{errors.phone.message}</p>
-                            )}
+                            <input
+                                {...register('phone', {
+                                    required: 'Phone number is required',
+                                    pattern: {
+                                        value: /^(?:\+254|254|0)?([17]\d{8})$/,
+                                        message: 'Invalid Kenyan phone number format',
+                                    },
+                                })}
+                                className={authInputClass}
+                                placeholder="07XXXXXXXX or +254..."
+                                type="tel"
+                                autoComplete="tel"
+                            />
                         </div>
+                        {errors.phone && (
+                            <p className="text-red-600 text-xs font-medium mt-1.5">{errors.phone.message}</p>
+                        )}
+                    </div>
 
-                        <div>
-                            <label className="block text-sm font-semibold text-green-950 mb-3">I am joining as a...</label>
-                            <div className="grid grid-cols-3 gap-3">
-                                {roles.map(({ value, label, sub, Icon }) => (
+                    <div>
+                        <label className={authLabelClass}>I am joining as a...</label>
+                        <div className="grid grid-cols-3 gap-2.5">
+                            {roles.map(({ value, label, sub, Icon }) => {
+                                const isSelected = selectedRole === value;
+                                return (
                                     <label
                                         key={value}
-                                        className={`relative flex flex-col items-center gap-2 p-4 rounded-xl border cursor-pointer transition-all ${
-                                            selectedRole === value
-                                                ? 'border-brand-600 bg-brand-50/70'
-                                                : 'border-gray-200 bg-gray-50/70 hover:border-gray-300'
+                                        className={`relative flex flex-col items-center gap-1.5 px-2.5 py-3.5 rounded-xl border cursor-pointer transition-all duration-200 ${
+                                            isSelected
+                                                ? 'border-brand-600/80 bg-brand-50/85 shadow-[0_6px_18px_-10px_rgba(22,101,52,0.4)] ring-2 ring-brand-500/15'
+                                                : 'border-[#0A3D1F]/10 bg-white/60 hover:bg-white/90 hover:border-[#0A3D1F]/22'
                                         }`}
                                     >
                                         <input {...register('role')} type="radio" value={value} className="sr-only" />
-                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                                            selectedRole === value ? 'bg-brand-100' : 'bg-gray-100'
-                                        }`}>
-                                            <Icon size={20} className={selectedRole === value ? 'text-brand-700' : 'text-gray-400'} />
+                                        <div
+                                            className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                                                isSelected ? 'bg-brand-600 text-white' : 'bg-green-950/[0.05] text-green-900/50'
+                                            }`}
+                                        >
+                                            <Icon size={18} />
                                         </div>
-                                        <span className={`font-semibold text-sm ${selectedRole === value ? 'text-brand-800' : 'text-gray-700'}`}>
+                                        <span
+                                            className={`font-semibold text-[13px] ${
+                                                isSelected ? 'text-green-950' : 'text-green-950/80'
+                                            }`}
+                                        >
                                             {label}
                                         </span>
-                                        <span className="text-xs text-gray-500 text-center leading-tight">{sub}</span>
+                                        <span className="text-[11px] text-green-950/55 text-center leading-tight">
+                                            {sub}
+                                        </span>
                                     </label>
-                                ))}
-                            </div>
+                                );
+                            })}
                         </div>
+                    </div>
 
-                        {error && (
-                            <motion.div
-                                initial={{ opacity: 0, y: -6 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                className="bg-red-50 text-red-700 p-3.5 rounded-xl text-sm border border-red-100 font-medium"
-                            >
-                                {error}
-                            </motion.div>
-                        )}
-
-                        <button
-                            type="submit"
-                            disabled={isSubmitting}
-                            className="w-full h-[52px] bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-semibold text-base rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 mt-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                    {error && (
+                        <motion.div
+                            initial={{ opacity: 0, y: -6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className={authErrorBannerClass}
+                            role="alert"
                         >
-                            {isSubmitting ? (
-                                <Loader2 className="animate-spin" size={20} />
-                            ) : (
-                                <>Continue <ArrowRight size={18} /></>
-                            )}
-                        </button>
-                    </form>
-                </div>
-            </motion.div>
+                            {error}
+                        </motion.div>
+                    )}
+
+                    <button
+                        type="submit"
+                        disabled={isSubmitting}
+                        className={`${authPrimaryBtnClass} mt-1`}
+                    >
+                        {isSubmitting ? (
+                            <Loader2 className="animate-spin" size={20} />
+                        ) : (
+                            <>
+                                <span>Continue</span>
+                                <ArrowRight size={17} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+                            </>
+                        )}
+                    </button>
+                </form>
+            </AuthFormShell>
         </div>
     );
 }
@@ -177,7 +186,7 @@ function CompleteProfileInner() {
 export default function CompleteProfilePage() {
     return (
         <Suspense fallback={
-            <div className="min-h-screen bg-white flex items-center justify-center">
+            <div className="min-h-screen bg-[#F3F8F4] flex items-center justify-center">
                 <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
             </div>
         }>
