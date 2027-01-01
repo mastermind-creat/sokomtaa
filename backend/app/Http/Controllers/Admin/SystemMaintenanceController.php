@@ -10,26 +10,29 @@ use Illuminate\Support\Facades\Schema;
 
 class SystemMaintenanceController extends Controller
 {
-    /**
-     * Resolve the correct PHP binary and artisan path for this environment.
-     * On production (Truehost): php at /usr/bin/php, artisan at the Laravel root.
-     * On local (XAMPP): php is on PATH.
-     */
-    private function artisanCmd(string $command): string
-    {
-        $artisan = base_path('artisan');
-        $php     = PHP_BINARY;      // Always use the same PHP that's running this request
-        return escapeshellarg($php) . ' ' . escapeshellarg($artisan) . ' ' . $command . ' 2>&1';
-    }
+    private const ALLOWED_ARTISAN_COMMANDS = [
+        'migrate --force'      => ['migrate', ['--force' => true]],
+        'migrate:install'      => ['migrate:install', []],
+        'config:clear'         => ['config:clear', []],
+        'route:clear'          => ['route:clear', []],
+        'cache:clear'          => ['cache:clear', []],
+        'view:clear'           => ['view:clear', []],
+        'config:cache'         => ['config:cache', []],
+        'route:cache'          => ['route:cache', []],
+        'storage:link --force' => ['storage:link', ['--force' => true]],
+        'db:seed --force'      => ['db:seed', ['--force' => true]],
+    ];
 
     private function runArtisan(string $command): string
     {
-        $cmd    = $this->artisanCmd($command);
-        $output = [];
-        $code   = 0;
-        exec($cmd, $output, $code);
-        $result = implode("\n", $output);
-        return $result ?: "(no output)";
+        if (!array_key_exists($command, self::ALLOWED_ARTISAN_COMMANDS)) {
+            throw new \InvalidArgumentException('Disallowed maintenance command.');
+        }
+
+        [$name, $params] = self::ALLOWED_ARTISAN_COMMANDS[$command];
+        Artisan::call($name, $params);
+        $result = trim(Artisan::output());
+        return $result !== '' ? $result : '(no output)';
     }
 
     /**
@@ -38,15 +41,13 @@ class SystemMaintenanceController extends Controller
     public function status()
     {
         return response()->json([
-            'php_version'         => PHP_VERSION,
+            'php_version'         => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION,
             'laravel_version'     => app()->version(),
             'environment'         => app()->environment(),
             'db_connection'       => config('database.default'),
             'cache_driver'        => config('cache.default'),
             'storage_link_exists' => file_exists(public_path('storage')),
             'last_migration'      => $this->getLastMigration(),
-            'php_binary'          => PHP_BINARY,
-            'artisan_path'        => base_path('artisan'),
         ]);
     }
 
@@ -110,7 +111,7 @@ class SystemMaintenanceController extends Controller
         } catch (\Exception $e) {
             Log::error('Maintenance Migration Error: ' . $e->getMessage());
             return response()->json([
-                'message' => 'Migration failed: ' . $e->getMessage(),
+                'message' => app()->isProduction() ? 'Migration failed. Check server logs.' : ('Migration failed: ' . $e->getMessage()),
                 'hint'    => 'Try "Clear Cache" first, then run migrations again.',
             ], 500);
         }
@@ -134,7 +135,8 @@ class SystemMaintenanceController extends Controller
                 'output'  => $output,
             ]);
         } catch (\Exception $e) {
-            return response()->json(['message' => 'Cache clear failed: ' . $e->getMessage()], 500);
+            Log::error('Maintenance Cache Clear Error: ' . $e->getMessage());
+            return response()->json(['message' => app()->isProduction() ? 'Cache clear failed.' : ('Cache clear failed: ' . $e->getMessage())], 500);
         }
     }
 
@@ -154,7 +156,8 @@ class SystemMaintenanceController extends Controller
                 'output'  => $output,
             ]);
         } catch (\Exception $e) {
-            return response()->json(['message' => 'Optimization failed: ' . $e->getMessage()], 500);
+            Log::error('Maintenance Optimize Error: ' . $e->getMessage());
+            return response()->json(['message' => app()->isProduction() ? 'Optimization failed.' : ('Optimization failed: ' . $e->getMessage())], 500);
         }
     }
 
@@ -225,18 +228,22 @@ class SystemMaintenanceController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            Log::error('Maintenance Rescue Error: ' . $e->getMessage());
             return response()->json([
-                'message' => 'Rescue failed: ' . $e->getMessage(),
-                'trace'   => config('app.debug') ? $e->getTraceAsString() : null,
+                'message' => app()->isProduction() ? 'Rescue failed. Check server logs.' : ('Rescue failed: ' . $e->getMessage()),
             ], 500);
         }
     }
 
     /**
-     * Seed initial/missing data.
+     * Seed initial/missing data (disabled in production).
      */
     public function seed()
     {
+        if (app()->isProduction()) {
+            return response()->json(['message' => 'Database seeding via HTTP is disabled in production.'], 403);
+        }
+
         try {
             set_time_limit(300);
             $output = $this->runArtisan('db:seed --force');
@@ -245,7 +252,8 @@ class SystemMaintenanceController extends Controller
                 'output'  => $output,
             ]);
         } catch (\Exception $e) {
-            return response()->json(['message' => 'Seeding failed: ' . $e->getMessage()], 500);
+            Log::error('Maintenance Seed Error: ' . $e->getMessage());
+            return response()->json(['message' => 'Seeding failed. Check server logs.'], 500);
         }
     }
 
@@ -287,37 +295,36 @@ class SystemMaintenanceController extends Controller
             fclose($fp);
 
             $content = mb_convert_encoding(implode("\n", $data), 'UTF-8', 'UTF-8');
+            // Redact bearer tokens, OTPs, secrets, and passwords before returning logs
+            $content = preg_replace('/(Bearer\s+)[A-Za-z0-9\-._~+\/]+=*/i', '$1[REDACTED]', $content) ?? $content;
+            $content = preg_replace('/("(?:password|otp|secret|api_key|consumer_secret|passkey|token)"\s*:\s*")[^"]*(")/i', '$1[REDACTED]$2', $content) ?? $content;
+            $content = preg_replace('/(OTP for\s+[^\s:]+\s*:\s*)\d+/i', '$1[REDACTED]', $content) ?? $content;
 
             return response()->json([
                 'message' => 'Logs retrieved successfully',
                 'logs'    => $content ?: 'Log file is empty.',
             ]);
         } catch (\Exception $e) {
-            return response()->json(['message' => 'Failed to read logs: ' . $e->getMessage()], 500);
+            Log::error('Maintenance Logs Error: ' . $e->getMessage());
+            return response()->json(['message' => 'Failed to read logs.'], 500);
         }
     }
 
     /**
-     * Debug AI configuration — shows whether INTERNAL_API_SECRET is correctly
-     * loaded without exposing the actual value.
+     * Debug AI configuration — shows whether INTERNAL_API_SECRET is configured
+     * without exposing its value, length, or server file paths.
      */
     public function debugAiConfig()
     {
         $fromConfig = config('services.internal_api_secret');
-        $fromEnv    = env('INTERNAL_API_SECRET');
 
         $lines = [
-            'PHP binary:                              ' . PHP_BINARY,
-            'Artisan path:                            ' . base_path('artisan'),
-            '',
-            'config(services.internal_api_secret):   ' . (!empty($fromConfig) ? 'SET (length: ' . strlen($fromConfig) . ')' : 'MISSING — run Clear Cache after adding to .env'),
-            'env(INTERNAL_API_SECRET):               ' . (!empty($fromEnv)    ? 'SET (length: ' . strlen($fromEnv)    . ')' : 'MISSING — not in .env'),
+            'config(services.internal_api_secret): ' . (!empty($fromConfig) ? 'CONFIGURED' : 'MISSING — run Clear Cache after adding to .env'),
             '',
             'Action required if missing:',
-            '  1. Add INTERNAL_API_SECRET=<value> to your server .env',
-            '  2. Add the same value to Vercel environment variables',
-            '  3. Click "Clear Cache" on this page',
-            '  4. Redeploy on Vercel',
+            '  1. Add INTERNAL_API_SECRET=<strong-random-value> to server .env',
+            '  2. Add the same value to frontend environment variables',
+            '  3. Clear config cache',
         ];
 
         return response()->json([

@@ -128,6 +128,10 @@ class ComplaintController extends Controller
      */
     public function resolve($id, Request $request)
     {
+        if ($request->user()->role !== 'admin') {
+            return $this->error('Unauthorized. Admin access required.', 403);
+        }
+
         $complaint = Complaint::findOrFail($id);
 
         $validator = Validator::make($request->all(), [

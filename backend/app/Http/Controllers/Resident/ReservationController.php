@@ -47,6 +47,17 @@ class ReservationController extends Controller
             return $this->error('Unauthorized. You cannot update this reservation.', 'UNAUTHORIZED', 403);
         }
 
+        // Enforce valid forward status transitions
+        $allowedTransitions = [
+            'paid'      => ['ready', 'cancelled'],
+            'ready'     => ['completed', 'cancelled'],
+            'pending'   => ['cancelled'],
+        ];
+        $allowedNext = $allowedTransitions[$reservation->status] ?? [];
+        if (!in_array($request->status, $allowedNext, true)) {
+            return $this->error("Cannot change reservation status from '{$reservation->status}' to '{$request->status}'.", 'INVALID_TRANSITION', 422);
+        }
+
         $updates = ['status' => $request->status];
 
         // Set picked_up_at timestamp when a reservation is marked as completed
@@ -181,9 +192,9 @@ class ReservationController extends Controller
     public function bulkStore(Request $request): JsonResponse
     {
         $request->validate([
-            'items' => 'required|array|min:1',
+            'items' => 'required|array|min:1|max:50',
             'items.*.product_id' => 'required|exists:products,id',
-            'items.*.quantity' => 'required|integer|min:1',
+            'items.*.quantity' => 'required|integer|min:1|max:1000',
             'delivery_mode' => 'nullable|in:pickup,drop_point,na_rider,sasa',
             'delivery_option' => 'nullable|boolean',
             'drop_point_id' => 'nullable|integer|exists:delivery_drop_points,id',
@@ -290,7 +301,7 @@ class ReservationController extends Controller
             $applyFee = $totalCartAmount > $serviceFeeThreshold;
 
             foreach ($request->items as $index => $itemData) {
-                $product = $productsById[$itemData['product_id']];
+                $product = Product::whereKey($itemData['product_id'])->lockForUpdate()->firstOrFail();
 
                 if (!$product->is_active || $product->stock_status === 'out_of_stock') {
                     throw new \Exception("Product {$product->name} is not available.");
@@ -396,25 +407,32 @@ class ReservationController extends Controller
             'action' => 'required|in:wait,collect,upgrade_sasa',
         ]);
 
-        if ($reservation->delivery_rider_id !== null || $reservation->delivery_status !== 'pending_assignment') {
-            return $this->error('A rider has already accepted this job.', 'ALREADY_ASSIGNED', 422);
-        }
+        return DB::transaction(function () use ($user, $reservation, $data) {
+            $locked = Reservation::whereKey($reservation->getKey())->lockForUpdate()->firstOrFail();
 
-        if ($data['action'] === 'wait') {
-            $reservation->update(['unassigned_alert_sent_at' => now()]);
-            return $this->success($reservation->fresh(), 'We will keep looking for an available rider.');
-        }
+            if ((int) $locked->resident_id !== (int) $user->id) {
+                return $this->error('Unauthorized.', 'UNAUTHORIZED', 403);
+            }
 
-        if ($data['action'] === 'collect') {
-            $refund = (float) $reservation->delivery_fee;
-            $reservation->update([
-                'delivery_option' => false,
-                'delivery_mode' => 'pickup',
-                'delivery_status' => null,
-                'refund_owed_amount' => $refund,
-            ]);
-            return $this->success($reservation->fresh(), "Switched to stall pickup. KSh {$refund} recorded as refund owed.");
-        }
+            if ($locked->delivery_rider_id !== null || $locked->delivery_status !== 'pending_assignment') {
+                return $this->error('A rider has already accepted this job.', 'ALREADY_ASSIGNED', 422);
+            }
+
+            if ($data['action'] === 'wait') {
+                $locked->update(['unassigned_alert_sent_at' => now()]);
+                return $this->success($locked->fresh(), 'We will keep looking for an available rider.');
+            }
+
+            if ($data['action'] === 'collect') {
+                $refund = (float) $locked->delivery_fee;
+                $locked->update([
+                    'delivery_option' => false,
+                    'delivery_mode' => 'pickup',
+                    'delivery_status' => null,
+                    'refund_owed_amount' => $refund,
+                ]);
+                return $this->success($locked->fresh(), "Switched to stall pickup. KSh {$refund} recorded as refund owed.");
+            }
 
         // upgrade_sasa
         $market = $reservation->trader?->market;
@@ -433,20 +451,21 @@ class ReservationController extends Controller
             return $this->error('Location is beyond maximum Sasa delivery distance.', 'BEYOND_MAX_DISTANCE', 422);
         }
 
-        $diff = max(0.0, round($quote['delivery_fee'] - (float) $reservation->delivery_fee, 2));
-        $reservation->update([
+        $diff = max(0.0, round($quote['delivery_fee'] - (float) $locked->delivery_fee, 2));
+        $locked->update([
             'delivery_mode' => 'sasa',
             'sasa_upgrade_diff' => $diff,
             'delivery_fee' => $quote['delivery_fee'],
             'rider_fee' => $quote['delivery_fee'],
-            'total_amount' => (float) $reservation->total_amount + $diff,
+            'total_amount' => (float) $locked->total_amount + $diff,
             'delivery_fee_version' => $quote['fee_version'],
         ]);
 
         return $this->success([
-            'reservation' => $reservation->fresh(),
+            'reservation' => $locked->fresh(),
             'upgrade_diff' => $diff,
         ], "Upgraded to Niletee Sasa. Difference to pay: KSh {$diff}.");
+        });
     }
 
     /**
@@ -456,7 +475,7 @@ class ReservationController extends Controller
     {
         $request->validate([
             'product_id' => 'required|exists:products,id',
-            'quantity' => 'required|integer|min:1',
+            'quantity' => 'required|integer|min:1|max:1000',
             'notes' => 'nullable|string|max:500',
             'delivery_option'    => 'nullable|boolean',
             'delivery_address'   => 'required_if:delivery_option,true|string|max:500',
@@ -465,18 +484,18 @@ class ReservationController extends Controller
             'delivery_longitude' => 'required_if:delivery_option,true|numeric|between:-180,180',
         ]);
 
-        $product = Product::findOrFail($request->product_id);
+        return DB::transaction(function () use ($request) {
+            $product = Product::whereKey($request->product_id)->lockForUpdate()->firstOrFail();
 
-        // 1. Check Product availability
-        if (!$product->is_active || $product->stock_status === 'out_of_stock') {
-            return $this->error('Product not currently available.', 'NOT_AVAILABLE', 422);
-        }
+            // 1. Check Product availability
+            if (!$product->is_active || $product->stock_status === 'out_of_stock') {
+                return $this->error('Product not currently available.', 'NOT_AVAILABLE', 422);
+            }
 
-        if ($product->stock_quantity !== null && $product->stock_quantity < $request->quantity) {
-            return $this->error('Insufficient stock available.', 'INSUFFICIENT_STOCK', 422);
-        }
+            if ($product->stock_quantity !== null && $product->stock_quantity < $request->quantity) {
+                return $this->error('Insufficient stock available.', 'INSUFFICIENT_STOCK', 422);
+            }
 
-        return DB::transaction(function () use ($request, $product) {
             $user = Auth::user();
             
             // 2. Generate Unique Reservation Code
@@ -625,15 +644,21 @@ class ReservationController extends Controller
             return $this->error('Only pending or paid reservations can be cancelled.', 'CANNOT_CANCEL', 422);
         }
 
-        DB::transaction(function () use ($reservation, $user) {
-            if ($reservation->status === 'paid') {
+        return DB::transaction(function () use ($reservation, $user) {
+            $locked = Reservation::whereKey($reservation->getKey())->lockForUpdate()->firstOrFail();
+
+            if (!in_array($locked->status, ['pending', 'paid'], true)) {
+                return $this->error('Only pending or paid reservations can be cancelled.', 'CANNOT_CANCEL', 422);
+            }
+
+            if ($locked->status === 'paid') {
                 /** @var \App\Models\User $user */
-                $wallet = $user->wallet()->firstOrCreate(
+                $wallet = $user->wallet()->lockForUpdate()->firstOrCreate(
                     ['user_id' => $user->id],
                     ['balance' => 0, 'currency' => 'KES']
                 );
 
-                $refundAmount = $reservation->total_amount;
+                $refundAmount = $locked->total_amount;
                 $wallet->balance += $refundAmount;
                 $wallet->save();
 
@@ -641,25 +666,25 @@ class ReservationController extends Controller
                     'wallet_id' => $wallet->id,
                     'amount' => $refundAmount,
                     'type' => 'refund',
-                    'description' => "Refund for cancelled reservation {$reservation->reservation_code}",
+                    'description' => "Refund for cancelled reservation {$locked->reservation_code}",
                     'reference_type' => 'reservation',
-                    'reference_id' => $reservation->id,
+                    'reference_id' => $locked->id,
                     'status' => 'completed',
                     'balance_after' => $wallet->balance,
                 ]);
             }
 
-            $reservation->update(['status' => 'cancelled']);
+            $locked->update(['status' => 'cancelled']);
 
             // Restore stock if quantity was tracked
-            if ($reservation->product && $reservation->product->stock_quantity !== null) {
-                $reservation->product->increment('stock_quantity', $reservation->quantity);
-                if ($reservation->product->stock_status === 'out_of_stock') {
-                    $reservation->product->update(['stock_status' => 'low']);
+            if ($locked->product && $locked->product->stock_quantity !== null) {
+                $locked->product->increment('stock_quantity', $locked->quantity);
+                if ($locked->product->stock_status === 'out_of_stock') {
+                    $locked->product->update(['stock_status' => 'low']);
                 }
             }
-        });
 
-        return $this->success($reservation, 'Reservation cancelled successfully.');
+            return $this->success($locked, 'Reservation cancelled successfully.');
+        });
     }
 }

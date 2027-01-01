@@ -31,16 +31,16 @@ class ProfileController extends Controller
         /** @var \App\Models\User $user */
         $user = Auth::user();
 
-        Log::info('Resident Profile Update Request:', [
+        Log::info('Resident Profile Update Request', [
             'user_id' => $user->id,
-            'data' => $request->all()
+            'fields'  => array_keys($request->all()),
         ]);
 
         $validated = $request->validate([
             'name'               => 'sometimes|string|max:255',
             'email'              => ['sometimes', 'nullable', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
             'preferred_language' => 'sometimes|string|in:en,sw',
-            'avatar_url'         => 'sometimes|nullable|string',
+            'avatar_url'         => 'sometimes|nullable|url:http,https|max:500',
             'national_id'        => 'sometimes|nullable|string|max:20',
         ]);
 
@@ -56,7 +56,12 @@ class ProfileController extends Controller
     {
         $request->validate([
             'current_password' => 'required',
-            'password'         => 'required|string|min:8|confirmed',
+            'password'         => [
+                'required',
+                'string',
+                'confirmed',
+                \Illuminate\Validation\Rules\Password::min(8)->letters()->numbers()->mixedCase(),
+            ],
         ]);
 
          /** @var \App\Models\User $user */
@@ -70,6 +75,14 @@ class ProfileController extends Controller
         $user->update([
             'password' => Hash::make($request->password)
         ]);
+
+        // Revoke all other active sessions/tokens after a password change
+        $currentTokenId = $request->user()->currentAccessToken()?->id;
+        if ($currentTokenId) {
+            $user->tokens()->where('id', '!=', $currentTokenId)->delete();
+        } else {
+            $user->tokens()->delete();
+        }
 
         return $this->success(null, 'Password changed successfully. (Nenosiri imebadilishwa.)');
     }
@@ -118,8 +131,8 @@ class ProfileController extends Controller
         $request->validate([
             'default_delivery_address'   => 'nullable|string|max:255',
             'default_delivery_mtaa'      => 'nullable|string|max:100',
-            'default_delivery_latitude'  => 'nullable|numeric',
-            'default_delivery_longitude' => 'nullable|numeric',
+            'default_delivery_latitude'  => 'nullable|numeric|between:-90,90',
+            'default_delivery_longitude' => 'nullable|numeric|between:-180,180',
             'delivery_image'             => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
         ]);
 

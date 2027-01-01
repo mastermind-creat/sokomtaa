@@ -15,9 +15,10 @@ class InternalApiAuth
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $secret = config('services.internal_api_secret', env('INTERNAL_API_SECRET'));
-        
-        if (empty($secret) || $request->header('X-Internal-Secret') !== $secret) {
+        $secret = (string) config('services.internal_api_secret', env('INTERNAL_API_SECRET', ''));
+        $provided = (string) $request->header('X-Internal-Secret', '');
+
+        if ($secret === '' || !hash_equals($secret, $provided)) {
             return response()->json(['message' => 'Unauthorized. Invalid internal secret.'], 401);
         }
 

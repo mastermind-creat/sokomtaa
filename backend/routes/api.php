@@ -18,7 +18,7 @@ use App\Http\Controllers\Public\GlobalStatsController;
 
 Route::get('/stats', [GlobalStatsController::class, 'index']);
 Route::get('/traders/featured', [GlobalStatsController::class, 'featuredTraders']);
-Route::post('/ping-session', [\App\Http\Controllers\Internal\TrafficTrackerController::class, 'track']);
+Route::post('/ping-session', [\App\Http\Controllers\Internal\TrafficTrackerController::class, 'track'])->middleware('throttle:api');
 
 Route::prefix('auth')->group(function () {
     Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:auth');
@@ -30,8 +30,8 @@ Route::prefix('auth')->group(function () {
     Route::get('/email/verify/{id}/{token}', [VerificationController::class, 'verify']);
 
     // Social Authentication Routes
-    Route::get('/{provider}/redirect', [\App\Http\Controllers\Auth\SocialAuthController::class, 'redirect']);
-    Route::get('/{provider}/callback', [\App\Http\Controllers\Auth\SocialAuthController::class, 'callback']);
+    Route::get('/{provider}/redirect', [\App\Http\Controllers\Auth\SocialAuthController::class, 'redirect'])->middleware('throttle:auth');
+    Route::get('/{provider}/callback', [\App\Http\Controllers\Auth\SocialAuthController::class, 'callback'])->middleware('throttle:auth');
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/me', [AuthController::class, 'me']);
@@ -40,8 +40,8 @@ Route::prefix('auth')->group(function () {
         Route::post('/resend-otp', [AuthController::class, 'resendOtp'])->middleware('throttle:otp');
         Route::post('/complete-profile', [\App\Http\Controllers\Auth\SocialAuthController::class, 'completeProfile']);
 
-        // Email verification resend — requires authentication, rate-limited in controller
-        Route::post('/email/resend', [VerificationController::class, 'resend']);
+        // Email verification resend — requires authentication, rate-limited
+        Route::post('/email/resend', [VerificationController::class, 'resend'])->middleware('throttle:otp');
     });
 });
 
@@ -50,7 +50,7 @@ use App\Http\Controllers\CategoryController;
 // ... other imports
 
 Route::get('/categories', [CategoryController::class, 'index']);
-Route::post('/categories', [CategoryController::class, 'store'])->middleware('auth:sanctum');
+Route::post('/categories', [CategoryController::class, 'store'])->middleware(['auth:sanctum', 'role:admin']);
 
 // Web Push VAPID Public Key
 Route::get('/push-subscriptions/vapid-key', [\App\Http\Controllers\PushSubscriptionController::class, 'vapidKey']);
@@ -184,7 +184,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
     });
 
     // ── M-Pesa Payment Initiation ────────────────────────────────────────────
-    Route::prefix('payments/mpesa')->group(function () {
+    Route::prefix('payments/mpesa')->middleware('throttle:payments')->group(function () {
         Route::post('/stkpush', [\App\Http\Controllers\Payment\MpesaController::class, 'initiateSTK']);
         Route::get('/status/{checkoutRequestId}', [\App\Http\Controllers\Payment\MpesaController::class, 'checkStatus']);
         Route::post('/simulate-success/{checkoutRequestId}', [\App\Http\Controllers\Payment\MpesaController::class, 'simulateSuccess']);
@@ -296,7 +296,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::prefix('complaints')->group(function () {
             Route::get('/', [\App\Http\Controllers\ComplaintController::class, 'index']);
             Route::post('/', [\App\Http\Controllers\ComplaintController::class, 'store']);
-            Route::patch('/{id}/resolve', [\App\Http\Controllers\ComplaintController::class, 'resolve']);
+            Route::patch('/{id}/resolve', [\App\Http\Controllers\ComplaintController::class, 'resolve'])->middleware('role:admin');
         });
 
         // ── Reports & Receipts ──────────────────────────────────────────────────
@@ -457,7 +457,7 @@ Route::get('/health', function () {
 });
 
 // AI Routes
-Route::group(['prefix' => 'ai'], function () {
+Route::group(['prefix' => 'ai', 'middleware' => ['throttle:ai']], function () {
     Route::get('trends', [\App\Http\Controllers\AiController::class, 'trends']);
     Route::get('suggest-description', [\App\Http\Controllers\AiController::class, 'suggestDescription']);
     

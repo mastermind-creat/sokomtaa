@@ -48,7 +48,7 @@ class MpesaController extends Controller
             'target_id'    => 'required_if:type,market_fee,product_boost|integer',
             'target_ids'   => 'required_if:type,reservation|array',
             'target_ids.*' => 'integer',
-            'amount'       => 'required_if:type,wallet_topup|numeric|min:1',
+            'amount'       => 'required_if:type,wallet_topup|numeric|min:1|max:500000',
             'use_wallet'   => 'nullable|boolean',
         ]);
 
@@ -125,6 +125,9 @@ class MpesaController extends Controller
 
         } elseif ($request->type === 'market_fee') {
             $fee = MarketFee::findOrFail($request->target_id);
+            if (!$user->trader || (int) $fee->trader_id !== (int) $user->trader->id) {
+                return $this->error('Unauthorized. This market fee does not belong to you.', 'UNAUTHORIZED', 403);
+            }
             if ($fee->status === 'paid') {
                 return $this->error('This fee has already been paid.', 'ALREADY_PAID', 422);
             }
@@ -134,6 +137,9 @@ class MpesaController extends Controller
 
         } elseif ($request->type === 'product_boost') {
             $product = \App\Models\Product::findOrFail($request->target_id);
+            if (!$user->trader || (int) $product->trader_id !== (int) $user->trader->id) {
+                return $this->error('Unauthorized. This product does not belong to you.', 'UNAUTHORIZED', 403);
+            }
             $amount  = 20.00;
             $ref     = 'BOOST-' . $product->id;
 
@@ -160,7 +166,7 @@ class MpesaController extends Controller
                 'status'                  => 'pending',
             ]);
 
-            Reservation::whereIn('id', $request->target_ids)->update([
+            Reservation::whereIn('id', $reservationIds)->where('resident_id', $user->id)->update([
                 'mpesa_checkout_request_id' => $checkoutRequestId
             ]);
 
@@ -216,7 +222,7 @@ class MpesaController extends Controller
         ]);
 
         if ($request->type === 'reservation') {
-            Reservation::whereIn('id', $request->target_ids)->update([
+            Reservation::whereIn('id', $reservationIds)->where('resident_id', $user->id)->update([
                 'mpesa_checkout_request_id' => $stkResponse['CheckoutRequestID']
             ]);
         }
@@ -264,24 +270,34 @@ class MpesaController extends Controller
 
         $payment->refresh();
 
-        // Deduct wallet balance if partial wallet was used
+        // Atomically deduct wallet balance if partial wallet was used
         if ($payment->wallet_deduction > 0) {
-            $userWallet = $payment->user->wallet;
-            if ($userWallet) {
-                $userWallet->balance -= $payment->wallet_deduction;
-                $userWallet->save();
+            \Illuminate\Support\Facades\DB::transaction(function () use ($payment) {
+                $userWallet = \App\Models\Wallet::where('user_id', $payment->user_id)
+                    ->lockForUpdate()
+                    ->first();
 
-                \App\Models\WalletTransaction::create([
-                    'wallet_id'      => $userWallet->id,
-                    'amount'         => -$payment->wallet_deduction,
-                    'type'           => 'payment',
-                    'description'    => 'Wallet payment for reservation(s)',
-                    'reference_type' => 'payment',
-                    'reference_id'   => $payment->id,
-                    'status'         => 'completed',
-                    'balance_after'  => $userWallet->balance,
-                ]);
-            }
+                if ($userWallet && $userWallet->balance >= $payment->wallet_deduction) {
+                    $userWallet->balance -= $payment->wallet_deduction;
+                    $userWallet->save();
+
+                    \App\Models\WalletTransaction::create([
+                        'wallet_id'      => $userWallet->id,
+                        'amount'         => -$payment->wallet_deduction,
+                        'type'           => 'payment',
+                        'description'    => 'Wallet payment for reservation(s)',
+                        'reference_type' => 'payment',
+                        'reference_id'   => $payment->id,
+                        'status'         => 'completed',
+                        'balance_after'  => $userWallet->balance,
+                    ]);
+                } else {
+                    Log::error('Insufficient wallet balance during settlement', [
+                        'payment_id' => $payment->id,
+                        'user_id'    => $payment->user_id,
+                    ]);
+                }
+            });
         }
 
         // ── Reservation-specific logic ────────────────────────────────────────
@@ -436,7 +452,10 @@ class MpesaController extends Controller
     public function callback(Request $request): JsonResponse
     {
         $data = $request->all();
-        Log::info('M-Pesa Callback Received:', $data);
+        Log::info('M-Pesa Callback Received', [
+            'checkout_request_id' => data_get($data, 'Body.stkCallback.CheckoutRequestID'),
+            'result_code'         => data_get($data, 'Body.stkCallback.ResultCode'),
+        ]);
 
         if (! $this->isCallbackAuthorised($request)) {
             Log::warning('M-Pesa Callback rejected — source verification failed', [
@@ -488,6 +507,19 @@ class MpesaController extends Controller
                     return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Success']);
                 }
 
+                // Verify the paid amount matches the server-side payment record
+                $paidAmountRaw = collect(data_get($data, 'Body.stkCallback.CallbackMetadata.Item', []))
+                    ->firstWhere('Name', 'Amount')['Value'] ?? null;
+                if ($paidAmountRaw !== null && abs((float) $paidAmountRaw - (float) $payment->amount) > 0.01) {
+                    Log::error('M-Pesa Callback: amount mismatch rejected', [
+                        'checkout_request_id' => $checkoutRequestId,
+                        'expected'            => $payment->amount,
+                        'received'            => $paidAmountRaw,
+                    ]);
+
+                    return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Success']);
+                }
+
                 $this->processSuccessfulPayment($payment, $checkoutRequestId, $transactionId, $data);
 
                 Log::info('M-Pesa Payment Successful', [
@@ -495,13 +527,16 @@ class MpesaController extends Controller
                     'routing' => $payment->routing,
                 ]);
             } else {
-                $payment->update([
-                    'status'         => 'failed',
-                    'mpesa_response' => $data,
-                ]);
+                $updated = Payment::whereKey($payment->getKey())
+                    ->where('status', 'pending')
+                    ->update([
+                        'status'         => 'failed',
+                        'mpesa_response' => $data,
+                    ]);
 
-                if ($payment->type === 'reservation') {
+                if ($updated && $payment->type === 'reservation') {
                     Reservation::where('mpesa_checkout_request_id', $checkoutRequestId)
+                        ->where('status', 'pending')
                         ->update(['status' => 'cancelled']);
                 }
 
@@ -513,7 +548,6 @@ class MpesaController extends Controller
             Log::error('M-Pesa Callback processing failed', [
                 'checkout_request_id' => $checkoutRequestId,
                 'error'               => $e->getMessage(),
-                'trace'               => $e->getTraceAsString(),
             ]);
 
             return response()->json(['ResultCode' => 1, 'ResultDesc' => 'Error'], 500);
@@ -593,7 +627,9 @@ class MpesaController extends Controller
             return $this->error('Simulation not allowed in production.', 'FORBIDDEN', 403);
         }
 
-        $payment = Payment::where('mpesa_checkout_request_id', $checkoutRequestId)->first();
+        $payment = Payment::where('mpesa_checkout_request_id', $checkoutRequestId)
+            ->where('user_id', Auth::id())
+            ->first();
 
         if (!$payment) {
             return $this->error('Payment record not found.', 'NOT_FOUND', 404);
@@ -605,12 +641,20 @@ class MpesaController extends Controller
 
         $transactionId = 'MOCK' . strtoupper(bin2hex(random_bytes(4)));
 
-        $payment->update([
-            'status'               => 'completed',
-            'mpesa_transaction_id' => $transactionId,
-            'mpesa_response'       => ['simulated' => true],
-            'paid_at'              => now(),
-        ]);
+        $claimed = Payment::whereKey($payment->getKey())
+            ->where('status', '!=', 'completed')
+            ->update([
+                'status'               => 'completed',
+                'mpesa_transaction_id' => $transactionId,
+                'mpesa_response'       => ['simulated' => true],
+                'paid_at'              => now(),
+            ]);
+
+        if (!$claimed) {
+            return $this->success(null, 'Payment already completed.');
+        }
+
+        $payment->refresh();
 
         // Mirror real callback logic (respects routing)
         if ($payment->type === 'reservation') {

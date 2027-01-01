@@ -28,10 +28,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(fn ($request, $e) => $request->is('api/*'));
 
         $exceptions->render(function (\Illuminate\Validation\ValidationException $e, $request) {
-            \Illuminate\Support\Facades\Log::info('Validation Error:', [
-                'url' => $request->fullUrl(),
-                'errors' => $e->errors(),
-                'data' => $request->all()
+            \Illuminate\Support\Facades\Log::info('Validation Error', [
+                'url'    => $request->path(),
+                'errors' => array_keys($e->errors()),
+                'fields' => array_keys($request->except([
+                    'password', 'password_confirmation', 'current_password',
+                    'otp', 'token', 'consumer_key', 'consumer_secret', 'passkey', 'secret',
+                ])),
             ]);
             return response()->json([
                 'success' => false,
@@ -70,10 +73,9 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $exceptions->render(function (\Throwable $e, $request) {
             if ($request->is('api/*')) {
-                \Illuminate\Support\Facades\Log::error('API Error:', [
-                    'url' => $request->fullUrl(),
+                \Illuminate\Support\Facades\Log::error('API Error', [
+                    'url'     => $request->path(),
                     'message' => $e->getMessage(),
-                    'trace' => $e->getTraceAsString()
                 ]);
                 $status  = $e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface ? $e->getStatusCode() : 500;
                 $message = app()->isProduction() ? 'An unexpected error occurred' : $e->getMessage();

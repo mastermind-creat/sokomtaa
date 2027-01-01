@@ -29,6 +29,43 @@ interface AgentReply {
 
 const DEFAULT_LAT = -1.286389;
 const DEFAULT_LNG = 36.817223;
+const MAX_MESSAGES = 30;
+const MAX_MESSAGE_LENGTH = 2000;
+const MAX_CART_ITEMS = 50;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 30;
+
+const chatRateBuckets = new Map<string, number[]>();
+
+function checkChatRateLimit(req: Request): boolean {
+  const forwarded = req.headers.get('x-forwarded-for') || '';
+  const ip = forwarded.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
+  const now = Date.now();
+  const recent = (chatRateBuckets.get(ip) || []).filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+    chatRateBuckets.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  chatRateBuckets.set(ip, recent);
+  if (chatRateBuckets.size > 5000) {
+    for (const [k, timestamps] of chatRateBuckets.entries()) {
+      const kept = timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+      if (kept.length === 0) chatRateBuckets.delete(k);
+      else chatRateBuckets.set(k, kept);
+    }
+  }
+  return true;
+}
+
+function sanitizeCoordinates(loc: unknown): { lat: number; lng: number } | null {
+  if (!loc || typeof loc !== 'object') return null;
+  const lat = Number((loc as any).lat);
+  const lng = Number((loc as any).lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
 
 function resolveApiBase(req: Request): string {
   const configured = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || '';
@@ -270,8 +307,8 @@ async function runDirectAgent(params: {
   const lower = lastMsg.toLowerCase();
   const isGuest = !token;
 
-  // Resolve real user role & phone if token present (never trust client-supplied role alone)
-  let effectiveRole = role || 'resident';
+  // Resolve real user role & phone strictly from server profile (never trust client-supplied role)
+  let effectiveRole = token ? 'resident' : 'guest';
   let userPhone: string | null = null;
   if (token) {
     try {
@@ -279,15 +316,20 @@ async function runDirectAgent(params: {
       if (meRes.ok) {
         const meJson = await meRes.json().catch(() => null);
         const meUser = meJson?.data ?? meJson;
-        if (meUser?.role) effectiveRole = String(meUser.role);
+        if (meUser?.role && ['resident', 'trader', 'delivery', 'admin'].includes(String(meUser.role))) {
+          effectiveRole = String(meUser.role);
+        }
         if (meUser?.phone) {
           userPhone = extractPhone(String(meUser.phone)) || String(meUser.phone).trim();
         }
+      } else if (meRes.status === 401) {
+        effectiveRole = 'guest';
       }
     } catch {
-      // keep provided role fallback
+      effectiveRole = 'resident';
     }
   }
+  void role;
 
   const lat = userLocation?.lat ?? DEFAULT_LAT;
   const lng = userLocation?.lng ?? DEFAULT_LNG;
@@ -1083,17 +1125,82 @@ async function runDirectAgent(params: {
 // ── Main POST Handler ─────────────────────────────────────────────────────────
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const messages: IncomingMessage[] = Array.isArray(body.messages) ? body.messages : [];
-    const token: string | null = body.token || null;
-    const role: string | null = body.role || null;
-    const browserLocation: { lat: number; lng: number } | null =
-      body.location?.lat && body.location?.lng
-        ? { lat: Number(body.location.lat), lng: Number(body.location.lng) }
+    if (!checkChatRateLimit(req)) {
+      return Response.json(
+        { error: 'Too many requests. Please wait a moment and try again.' },
+        { status: 429 }
+      );
+    }
+
+    const rawBody = await req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== 'object') {
+      return Response.json({ error: 'Invalid request body.' }, { status: 400 });
+    }
+
+    const rawMessages: unknown[] = Array.isArray((rawBody as any).messages) ? (rawBody as any).messages : [];
+    if (rawMessages.length > MAX_MESSAGES) {
+      return Response.json(
+        { error: `Too many messages in conversation (max ${MAX_MESSAGES}).` },
+        { status: 400 }
+      );
+    }
+    const messages: IncomingMessage[] = rawMessages
+      .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+      .map((m: any) => ({
+        role: m.role as 'user' | 'assistant',
+        content: m.content.slice(0, MAX_MESSAGE_LENGTH),
+      }));
+
+    if (messages.length === 0) {
+      return Response.json({ error: 'At least one message is required.' }, { status: 400 });
+    }
+
+    const token: string | null =
+      typeof (rawBody as any).token === 'string' && (rawBody as any).token.trim().length > 0 && (rawBody as any).token.length <= 2048
+        ? (rawBody as any).token.trim()
         : null;
-    const cartItems: IncomingCartItem[] = Array.isArray(body.cartItems) ? body.cartItems : [];
+    const browserLocation = sanitizeCoordinates((rawBody as any).location);
+    const rawCart: unknown[] = Array.isArray((rawBody as any).cartItems) ? (rawBody as any).cartItems : [];
+    if (rawCart.length > MAX_CART_ITEMS) {
+      return Response.json({ error: `Cart exceeds maximum item count (${MAX_CART_ITEMS}).` }, { status: 400 });
+    }
+    const cartItems: IncomingCartItem[] = rawCart
+      .filter((i: any) => i && Number.isFinite(Number(i.id)) && Number(i.id) > 0)
+      .map((i: any) => ({
+        id: Number(i.id),
+        name: typeof i.name === 'string' ? i.name.slice(0, 120) : undefined,
+        price: Number.isFinite(Number(i.price)) ? Number(i.price) : undefined,
+        active_price: Number.isFinite(Number(i.active_price)) ? Number(i.active_price) : undefined,
+        unit: typeof i.unit === 'string' ? i.unit.slice(0, 40) : undefined,
+        quantity: Number.isFinite(Number(i.quantity)) ? Math.min(1000, Math.max(1, Number(i.quantity))) : undefined,
+        cartQuantity: Number.isFinite(Number(i.cartQuantity)) ? Math.min(1000, Math.max(1, Number(i.cartQuantity))) : undefined,
+      }));
 
     const apiUrl = resolveApiBase(req);
+
+    // Derive authenticated role strictly from the server profile — never trust client-supplied role
+    let verifiedToken: string | null = token;
+    let role: string = 'guest';
+    if (verifiedToken) {
+      try {
+        const meRes = await apiFetch(apiUrl, '/profile', verifiedToken);
+        if (meRes.ok) {
+          const meJson = await meRes.json().catch(() => null);
+          const meUser = meJson?.data ?? meJson;
+          role = meUser?.role && ['resident', 'trader', 'delivery', 'admin'].includes(String(meUser.role))
+            ? String(meUser.role)
+            : 'resident';
+        } else if (meRes.status === 401) {
+          verifiedToken = null;
+          role = 'guest';
+        } else {
+          role = 'resident';
+        }
+      } catch {
+        role = 'resident';
+      }
+    }
+
     const internalSecret = process.env.INTERNAL_API_SECRET || '';
     const externalConfigured = Boolean(
       process.env.API_URL &&
@@ -1114,8 +1221,8 @@ export async function POST(req: Request) {
           const parsed = await configRes.json();
           aiConfig = parsed.data ?? parsed;
         }
-      } catch (err) {
-        console.warn('[chat] External AI config unavailable, falling back to direct agent:', err);
+      } catch {
+        console.warn('[chat] External AI config unavailable, falling back to direct agent');
       }
     }
 
@@ -1143,7 +1250,7 @@ export async function POST(req: Request) {
       const reply = await runDirectAgent({
         baseUrl: apiUrl,
         messages,
-        token,
+        token: verifiedToken,
         role,
         userLocation: browserLocation,
         cartItems,
@@ -1153,10 +1260,10 @@ export async function POST(req: Request) {
 
     // ── Full LLM Agent with live Tool Calling ─────────────────────────────────
     let userLocation = browserLocation;
-    if (!userLocation && token) {
+    if (!userLocation && verifiedToken) {
       try {
         const path = role === 'trader' ? '/trader/me' : '/profile';
-        const pRes = await apiFetch(apiUrl, path, token);
+        const pRes = await apiFetch(apiUrl, path, verifiedToken);
         if (pRes.ok) {
           const pData = await pRes.json();
           const u = pData.data ?? pData;
@@ -1170,9 +1277,9 @@ export async function POST(req: Request) {
     }
 
     let pendingReservations = '';
-    if (token && role !== 'trader' && role !== 'admin') {
+    if (verifiedToken && role !== 'trader' && role !== 'admin') {
       try {
-        const res = await apiFetch(apiUrl, '/reservations?status=pending', token);
+        const res = await apiFetch(apiUrl, '/reservations?status=pending', verifiedToken);
         if (res.ok) {
           const rows = unwrapArray(await res.json());
           if (rows.length) {
@@ -1194,9 +1301,9 @@ export async function POST(req: Request) {
 You can perform everything the user can do using real database tools: explore markets & all registered traders within 5 km (showing active vs closed), search products, check live delivery fee bands & quotes, manage cart, reserve, check out, trigger M-Pesa STK Push, track orders, generate trader product descriptions, and provide live analytics for residents, traders, riders, and admins.
 
 AUTH RULE:
-- If the user is NOT logged in (${token ? 'CURRENTLY LOGGED IN' : 'GUEST — NOT LOGGED IN'}) and requests cart, reservation, checkout, payment, orders, or private analytics, call the tool or remind them clearly to log in first and proceed.
+- If the user is NOT logged in (${verifiedToken ? 'CURRENTLY LOGGED IN' : 'GUEST — NOT LOGGED IN'}) and requests cart, reservation, checkout, payment, orders, or private analytics, call the tool or remind them clearly to log in first and proceed.
 
-USER ROLE: ${role || (token ? 'resident' : 'guest')}
+USER ROLE: ${role || (verifiedToken ? 'resident' : 'guest')}
 LOCATION: ${userLocation ? `lat=${userLocation.lat.toFixed(5)}, lng=${userLocation.lng.toFixed(5)}` : 'unavailable (default to Nairobi CBD for 5 km map previews)'}
 CART ITEMS: ${cartItems.length ? cartItems.map((i) => `${i.name || i.id} x${i.quantity}`).join(', ') : 'Empty'}
 
@@ -1294,8 +1401,8 @@ RULES:
           required: ['product_id', 'quantity'],
         }),
         execute: async ({ product_id, quantity }) => {
-          if (!token) return { requires_login: true, reason: 'add items to your cart' };
-          const res = await apiFetch(apiUrl, `/products/${product_id}/public`, token);
+          if (!verifiedToken) return { requires_login: true, reason: 'add items to your cart' };
+          const res = await apiFetch(apiUrl, `/products/${product_id}/public`, verifiedToken);
           const data = await res.json().catch(() => null);
           if (!res.ok || !data?.data) return { error: 'Product not found.' };
           return { success: true, product: data.data, quantity: Math.max(1, quantity) };
@@ -1309,8 +1416,8 @@ RULES:
           required: ['product_id', 'quantity', 'notes'],
         }),
         execute: async ({ product_id, quantity, notes }) => {
-          if (!token) return { requires_login: true, reason: 'create a reservation' };
-          const res = await apiFetch(apiUrl, '/reservations', token, {
+          if (!verifiedToken) return { requires_login: true, reason: 'create a reservation' };
+          const res = await apiFetch(apiUrl, '/reservations', verifiedToken, {
             method: 'POST',
             body: JSON.stringify({ product_id, quantity, notes }),
           });
@@ -1328,9 +1435,9 @@ RULES:
           required: [],
         }),
         execute: async ({ phone_number }) => {
-          if (!token) return { requires_login: true, reason: 'check out your cart' };
+          if (!verifiedToken) return { requires_login: true, reason: 'check out your cart' };
           if (!cartItems.length) return { error: 'Cart is empty.' };
-          const res = await apiFetch(apiUrl, '/reservations/bulk', token, {
+          const res = await apiFetch(apiUrl, '/reservations/bulk', verifiedToken, {
             method: 'POST',
             body: JSON.stringify({
               items: cartItems.map((i) => ({ product_id: i.id, quantity: Math.max(1, Number(i.quantity ?? i.cartQuantity ?? 1)) })),
@@ -1347,7 +1454,7 @@ RULES:
           let stkPhone = phone_number ? (extractPhone(phone_number) || phone_number.trim()) : null;
           if (!stkPhone) {
             try {
-              const pRes = await apiFetch(apiUrl, '/profile', token);
+              const pRes = await apiFetch(apiUrl, '/profile', verifiedToken);
               if (pRes.ok) {
                 const pJson = await pRes.json().catch(() => null);
                 const pUser = pJson?.data ?? pJson;
@@ -1362,7 +1469,7 @@ RULES:
           let stkError: string | undefined;
           let checkoutRequestId: string | undefined;
           if (stkPhone && createdIds.length > 0) {
-            const stkRes = await apiFetch(apiUrl, '/payments/mpesa/stkpush', token, {
+            const stkRes = await apiFetch(apiUrl, '/payments/mpesa/stkpush', verifiedToken, {
               method: 'POST',
               body: JSON.stringify({ phone_number: stkPhone, type: 'reservation', target_ids: createdIds }),
             });
@@ -1396,8 +1503,8 @@ RULES:
           required: ['reservation_id', 'phone_number'],
         }),
         execute: async ({ reservation_id, phone_number }) => {
-          if (!token) return { requires_login: true, reason: 'pay via M-Pesa' };
-          const res = await apiFetch(apiUrl, '/payments/mpesa/stkpush', token, {
+          if (!verifiedToken) return { requires_login: true, reason: 'pay via M-Pesa' };
+          const res = await apiFetch(apiUrl, '/payments/mpesa/stkpush', verifiedToken, {
             method: 'POST',
             body: JSON.stringify({ phone_number, type: 'reservation', target_ids: [reservation_id] }),
           });
@@ -1410,8 +1517,8 @@ RULES:
         description: 'Fetch the logged-in user recent reservations.',
         inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { requires_login: true, reason: 'view your reservations' };
-          const res = await apiFetch(apiUrl, '/reservations', token);
+          if (!verifiedToken) return { requires_login: true, reason: 'view your reservations' };
+          const res = await apiFetch(apiUrl, '/reservations', verifiedToken);
           if (!res.ok) return { error: 'Failed to load reservations.' };
           return { reservations: unwrapArray(await res.json()).slice(0, 6) };
         },
@@ -1424,7 +1531,7 @@ RULES:
           required: ['name', 'category'],
         }),
         execute: async ({ name, category }) => {
-          const res = await apiFetch(apiUrl, `/ai/suggest-description?name=${encodeURIComponent(name)}&category=${encodeURIComponent(category || '')}`, token);
+          const res = await apiFetch(apiUrl, `/ai/suggest-description?name=${encodeURIComponent(name)}&category=${encodeURIComponent(category || '')}`, verifiedToken);
           if (!res.ok) return { error: 'Could not generate description.' };
           const d = (await res.json())?.data;
           return { success: true, product_name: name, suggestion: d?.suggestion };
@@ -1434,10 +1541,10 @@ RULES:
         description: 'Fetch trader revenue, order counts, low-stock alerts, and 7-day trends.',
         inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { requires_login: true, reason: 'view trader sales analytics' };
+          if (!verifiedToken) return { requires_login: true, reason: 'view trader sales analytics' };
           const [sRes, tRes] = await Promise.all([
-            apiFetch(apiUrl, '/trader/stats', token),
-            apiFetch(apiUrl, '/trader/analytics/revenue', token),
+            apiFetch(apiUrl, '/trader/stats', verifiedToken),
+            apiFetch(apiUrl, '/trader/analytics/revenue', verifiedToken),
           ]);
           if (!sRes.ok) return { error: 'Failed to load trader analytics.' };
           return {
@@ -1450,8 +1557,8 @@ RULES:
         description: 'Analyze trader inventory for low-stock and out-of-stock products.',
         inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { requires_login: true, reason: 'analyze your inventory' };
-          const res = await apiFetch(apiUrl, '/products', token);
+          if (!verifiedToken) return { requires_login: true, reason: 'analyze your inventory' };
+          const res = await apiFetch(apiUrl, '/products', verifiedToken);
           if (!res.ok) return { error: 'Failed to load products.' };
           const products = unwrapArray(await res.json());
           return {
@@ -1472,8 +1579,8 @@ RULES:
           required: ['name', 'category_id', 'price', 'stock_quantity', 'unit', 'description'],
         }),
         execute: async (payload) => {
-          if (!token) return { requires_login: true, reason: 'add products' };
-          const res = await apiFetch(apiUrl, '/products', token, { method: 'POST', body: JSON.stringify(payload) });
+          if (!verifiedToken) return { requires_login: true, reason: 'add products' };
+          const res = await apiFetch(apiUrl, '/products', verifiedToken, { method: 'POST', body: JSON.stringify(payload) });
           const data = await res.json().catch(() => null);
           if (!res.ok) return { error: data?.message ?? 'Failed to add product.' };
           return { success: true, product: data?.data ?? data };
@@ -1487,11 +1594,11 @@ RULES:
           required: ['product_id', 'stock_quantity'],
         }),
         execute: async ({ product_id, stock_quantity }) => {
-          if (!token) return { requires_login: true, reason: 'update product stock' };
-          const getRes = await apiFetch(apiUrl, `/products/${product_id}`, token);
+          if (!verifiedToken) return { requires_login: true, reason: 'update product stock' };
+          const getRes = await apiFetch(apiUrl, `/products/${product_id}`, verifiedToken);
           if (!getRes.ok) return { error: 'Product not found.' };
           const p = (await getRes.json())?.data;
-          const res = await apiFetch(apiUrl, `/products/${product_id}`, token, {
+          const res = await apiFetch(apiUrl, `/products/${product_id}`, verifiedToken, {
             method: 'PUT',
             body: JSON.stringify({ name: p.name, category_id: p.category_id, price: p.price, unit: p.unit, stock_quantity }),
           });
@@ -1503,8 +1610,8 @@ RULES:
         description: 'Fetch admin market health, occupancy, revenue, and open complaints.',
         inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { requires_login: true, reason: 'view admin market analytics' };
-          const res = await apiFetch(apiUrl, '/admin/stats', token);
+          if (!verifiedToken) return { requires_login: true, reason: 'view admin market analytics' };
+          const res = await apiFetch(apiUrl, '/admin/stats', verifiedToken);
           if (!res.ok) return { error: 'Admin access required.' };
           return { market_health: (await res.json())?.data };
         },
@@ -1513,8 +1620,8 @@ RULES:
         description: 'Fetch delinquent market fee records (admin only).',
         inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { requires_login: true, reason: 'view fee defaulters' };
-          const res = await apiFetch(apiUrl, '/admin/fees/delinquents', token);
+          if (!verifiedToken) return { requires_login: true, reason: 'view fee defaulters' };
+          const res = await apiFetch(apiUrl, '/admin/fees/delinquents', verifiedToken);
           if (!res.ok) return { error: 'Admin access required.' };
           return { defaulters: unwrapArray(await res.json()).slice(0, 10) };
         },
@@ -1523,8 +1630,8 @@ RULES:
         description: 'Fetch open complaints to summarize.',
         inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { requires_login: true, reason: 'view complaints' };
-          const res = await apiFetch(apiUrl, '/complaints?status=open', token);
+          if (!verifiedToken) return { requires_login: true, reason: 'view complaints' };
+          const res = await apiFetch(apiUrl, '/complaints?status=open', verifiedToken);
           if (!res.ok) return { error: 'Failed to load complaints.' };
           return { complaints: unwrapArray(await res.json()).slice(0, 6) };
         },
@@ -1545,8 +1652,10 @@ RULES:
       mode: 'llm',
     });
   } catch (error: unknown) {
-    console.error('Chat API Error:', error);
-    const msg = error instanceof Error ? error.message : 'Unknown error';
-    return Response.json({ error: `AI service error: ${msg}` }, { status: 500 });
+    console.error('[chat] API error:', error instanceof Error ? error.message : 'Unknown error');
+    return Response.json(
+      { error: 'Unable to process your request right now. Please try again.' },
+      { status: 500 }
+    );
   }
 }

@@ -98,28 +98,41 @@ class SocialAuthController extends Controller
             ->first();
 
         if (!$user) {
-            $user = User::where('email', $socialUser->getEmail())->first();
+            $email = $socialUser->getEmail();
+            $rawUser = is_array($socialUser->user ?? null) ? $socialUser->user : [];
+            $providerEmailVerified = !array_key_exists('email_verified', $rawUser) || (bool) $rawUser['email_verified'];
+
+            if (!$email || !$providerEmailVerified) {
+                return redirect("{$frontendUrl}/social-callback?error=email_unverified");
+            }
+
+            $user = User::where('email', $email)->first();
 
             if ($user) {
+                if ($user->provider_name && $user->provider_name !== $provider) {
+                    return redirect("{$frontendUrl}/social-callback?error=provider_mismatch");
+                }
                 $user->update([
                     'provider_name'     => $provider,
                     'provider_id'       => $socialUser->getId(),
-                    'email_verified'    => true,
                     'email_verified_at' => $user->email_verified_at ?? now(),
                 ]);
             } else {
                 $user = User::create([
                     'name'              => $socialUser->getName() ?? 'User',
-                    'email'             => $socialUser->getEmail(),
+                    'email'             => $email,
                     'provider_name'     => $provider,
                     'provider_id'       => $socialUser->getId(),
-                    'password'          => Hash::make(Str::random(24)),
+                    'password'          => Hash::make(Str::random(32)),
                     'avatar_url'        => $socialUser->getAvatar(),
-                    'email_verified'    => true,
                     'email_verified_at' => now(),
                     'phone_verified'    => false,
                 ]);
             }
+        }
+
+        if (isset($user->is_active) && !$user->is_active) {
+            return redirect("{$frontendUrl}/social-callback?error=account_disabled");
         }
 
         $token              = $user->createToken('auth_token')->plainTextToken;
@@ -168,16 +181,17 @@ class SocialAuthController extends Controller
             ]);
         }
 
-        $otp = rand(100000, 999999);
+        $otp = (string) random_int(100000, 999999);
         Cache::put("otp_{$user->id}", $otp, now()->addMinutes(config('otp.expiry_minutes', 10)));
+        Cache::forget("otp_attempts_{$user->id}");
 
         $smsService = app(TalkSasaService::class);
         $smsService->sendSms($user->phone, "Soko Mtaa: Your verification code is {$otp}. Do not share it.");
 
-        Log::info("OTP for {$user->phone}: {$otp}");
+        Log::info('Social profile OTP dispatched', ['user_id' => $user->id]);
 
         $data = ['user' => $user];
-        if (config('app.debug')) {
+        if (app()->environment(['local', 'testing']) && config('app.debug')) {
             $data['debug_otp'] = $otp;
         }
 

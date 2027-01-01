@@ -41,28 +41,32 @@ class WithdrawalController extends Controller
         $fee        = (float) SystemSetting::get('withdrawal_fee', 5);
 
         $request->validate([
-            'amount'       => "required|numeric|min:{$minAmount}",
-            'mpesa_number' => 'nullable|string|max:20',
+            'amount'       => "required|numeric|min:{$minAmount}|max:500000",
+            'mpesa_number' => ['nullable', 'string', 'regex:/^(?:254|\+254|0)?(7|1)[0-9]{8}$/'],
         ]);
 
         $amount     = (float) $request->amount;
         $netAmount  = $amount - $fee;
+        if ($netAmount <= 0) {
+            return $this->error('Withdrawal amount must exceed the transaction fee.', 'INVALID_AMOUNT', 422);
+        }
         $mpesaPhone = $request->filled('mpesa_number')
             ? $request->mpesa_number
             : $user->phone;
 
         // Normalize phone: ensure it starts with 254
-        $mpesaPhone = preg_replace('/^0/', '254', preg_replace('/^\+/', '', $mpesaPhone));
+        $mpesaPhone = preg_replace('/^0/', '254', preg_replace('/^\+/', '', (string) $mpesaPhone));
 
-        if ($profile->earnings_balance < $amount) {
-            return $this->error(
-                "Insufficient wallet balance. Available: KES " . number_format($profile->earnings_balance ?? 0, 2),
-                'INSUFFICIENT_BALANCE',
-                422
-            );
-        }
+        return DB::transaction(function () use ($user, $amount, $fee, $netAmount, $mpesaPhone) {
+            $profile = \App\Models\DeliveryProfile::where('user_id', $user->id)->lockForUpdate()->first();
+            if (!$profile || $profile->earnings_balance < $amount) {
+                return $this->error(
+                    "Insufficient wallet balance. Available: KES " . number_format($profile?->earnings_balance ?? 0, 2),
+                    'INSUFFICIENT_BALANCE',
+                    422
+                );
+            }
 
-        return DB::transaction(function () use ($user, $profile, $amount, $fee, $netAmount, $mpesaPhone) {
             // Pessimistically deduct balance before B2C call (refund on failure)
             $profile->decrement('earnings_balance', $amount);
 
@@ -91,9 +95,7 @@ class WithdrawalController extends Controller
                     'failure_reason' => 'Could not connect to M-Pesa. Please try again.',
                 ]);
 
-                Log::error('B2C initiation failed for withdrawal #' . $withdrawal->id, [
-                    'response' => $b2cResponse,
-                ]);
+                Log::error('B2C initiation failed for withdrawal #' . $withdrawal->id);
 
                 return $this->error(
                     'Withdrawal failed: Could not reach M-Pesa. Your balance has not been deducted.',

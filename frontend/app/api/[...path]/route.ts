@@ -1036,6 +1036,67 @@ function getAuthUser(req: NextRequest, store: MockStore) {
   return null;
 }
 
+function sanitizeNextPath(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (parsed.origin !== 'http://localhost') return null;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+function safeCsvCell(value: unknown): string {
+  let str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function safeHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function isValidLatLng(lat: unknown, lng: unknown): { lat: number; lng: number } | null {
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return null;
+  if (nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) return null;
+  return { lat: nLat, lng: nLng };
+}
+
+function requireAuth(req: NextRequest, store: MockStore): { user: any; error: null } | { user: null; error: NextResponse } {
+  const user = getAuthUser(req, store);
+  if (!user) return { user: null, error: fail('Unauthenticated', 401) };
+  return { user, error: null };
+}
+
+function requireAdmin(req: NextRequest, store: MockStore): { user: any; error: null } | { user: null; error: NextResponse } {
+  const auth = requireAuth(req, store);
+  if (auth.error) return auth;
+  if (auth.user.role !== 'admin') return { user: null, error: fail('Forbidden: admin access only.', 403) };
+  return auth;
+}
+
+function getUserTraderIds(store: MockStore, userId: number): Set<number> {
+  return new Set(store.traders.filter((t) => t.user_id === userId).map((t) => t.id));
+}
+
 function runDeliveryHousekeeping(store: MockStore) {
   const collectTimeoutMin = getSettingNum(store.deliverySettings, 'collect_timeout_minutes', 15);
   const waitAlertMin = getSettingNum(store.deliverySettings, 'ready_wait_alert_minutes', 45);
@@ -1252,11 +1313,13 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
       public_key: publicKey,
     });
   }
-  if (path === '/push-subscriptions' && method === 'POST') {
-    return NextResponse.json({ status: 'success', message: 'Subscription saved.' });
-  }
-  if (path === '/push-subscriptions' && method === 'DELETE') {
-    return NextResponse.json({ status: 'success', message: 'Subscription deleted.' });
+  if (path === '/push-subscriptions' && (method === 'POST' || method === 'DELETE')) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    return NextResponse.json({
+      status: 'success',
+      message: method === 'POST' ? 'Subscription saved.' : 'Subscription deleted.',
+    });
   }
 
   if (path === '/stats' && method === 'GET') {
@@ -1311,16 +1374,16 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   if (path === '/auth/register' && method === 'POST') {
     const body = await parseBody(req);
     const id = store.nextId++;
-    const role: Role = ['resident', 'trader', 'admin', 'delivery'].includes(body.role) ? body.role : 'resident';
+    const role: Role = ['resident', 'trader', 'delivery'].includes(body.role) ? body.role : 'resident';
     const user = {
       id,
-      name: body.name || 'New Soko User',
-      phone: body.phone || `07${String(id).padStart(8, '0').slice(0, 8)}`,
-      email: body.email || null,
+      name: String(body.name || 'New Soko User').slice(0, 120),
+      phone: String(body.phone || `07${String(id).padStart(8, '0').slice(0, 8)}`).slice(0, 20),
+      email: typeof body.email === 'string' && body.email.trim() ? body.email.trim().slice(0, 160) : null,
       email_verified: true,
       phone_verified: true,
       role,
-      preferred_language: body.preferred_language || 'en',
+      preferred_language: body.preferred_language === 'sw' ? 'sw' : 'en',
     };
     store.users.push(user);
     const token = `mock-token-${user.id}-${user.role}`;
@@ -1341,19 +1404,43 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   if (path === '/auth/email/resend' && method === 'POST') return ok(null, 'Verification email resent.');
   if (/^\/auth\/email\/verify\/[^/]+\/[^/]+$/.test(path)) return ok(null, 'Email verified successfully.');
   if (/^\/auth\/(google|apple)\/(redirect|callback)$/.test(path)) {
-    const nextParam = sp.get('next');
+    const nextParam = sanitizeNextPath(sp.get('next'));
     const qs = new URLSearchParams({ error: 'provider_not_configured' });
     if (nextParam) qs.set('next', nextParam);
     return NextResponse.redirect(new URL(`/social-callback?${qs.toString()}`, req.url));
   }
   if (path === '/auth/complete-profile' && method === 'POST') {
-    const user = getAuthUser(req, store) ?? store.users[0];
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const user = auth.user;
     const body = await parseBody(req);
-    Object.assign(user, body);
+    if (typeof body.phone === 'string' && body.phone.trim()) user.phone = body.phone.trim().slice(0, 20);
+    if (typeof body.national_id === 'string') user.national_id = body.national_id.trim().slice(0, 32);
+    if (
+      user.role !== 'admin' &&
+      ['resident', 'trader', 'delivery'].includes(body.role)
+    ) {
+      user.role = body.role;
+    }
     return ok({ user }, 'Profile updated');
   }
 
   if (path === '/categories' && method === 'GET') return ok(store.categories);
+  if (path === '/categories' && method === 'POST') {
+    const auth = requireAdmin(req, store);
+    if (auth.error) return auth.error;
+    const body = await parseBody(req);
+    if (!body.name || typeof body.name !== 'string') return fail('Category name is required.', 422);
+    const cat = {
+      id: store.nextId++,
+      name: body.name.trim().slice(0, 100),
+      name_sw: typeof body.name_sw === 'string' ? body.name_sw.trim().slice(0, 100) : body.name.trim().slice(0, 100),
+      icon: typeof body.icon === 'string' ? body.icon.trim().slice(0, 60) : 'Package',
+      color: typeof body.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.color) ? body.color : '#1B6B3A',
+    };
+    store.categories.push(cat);
+    return ok(cat, 'Category created', 201);
+  }
   if (path === '/regions' && method === 'GET') return ok(store.regions);
   if (path === '/centers' && method === 'GET') return ok(store.centers);
 
@@ -1554,24 +1641,39 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   if (path === '/profile') {
-    const user = getAuthUser(req, store) ?? store.users[0];
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const user = auth.user;
     if (method === 'GET') return ok(user);
     const body = await parseBody(req);
-    Object.assign(user, body);
+    if (typeof body.name === 'string' && body.name.trim()) user.name = body.name.trim().slice(0, 120);
+    if (typeof body.email === 'string' && body.email.trim()) user.email = body.email.trim().slice(0, 160);
+    if (body.preferred_language === 'sw' || body.preferred_language === 'en') user.preferred_language = body.preferred_language;
+    if (typeof body.national_id === 'string') user.national_id = body.national_id.trim().slice(0, 32);
+    if (body.avatar_url !== undefined) {
+      const safeAvatar = safeHttpUrl(body.avatar_url);
+      if (body.avatar_url && !safeAvatar) return fail('Avatar URL must be a valid http/https URL.', 422);
+      user.avatar_url = safeAvatar;
+    }
     return ok(user, 'Profile updated');
   }
   if (path === '/profile/default-delivery' && method === 'POST') {
-    const user = getAuthUser(req, store) ?? store.users[0];
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const user = auth.user;
     const body = await parseBody(req);
-    if (body.default_delivery_mtaa !== undefined) user.default_delivery_mtaa = String(body.default_delivery_mtaa);
-    if (body.default_delivery_address !== undefined) user.default_delivery_address = String(body.default_delivery_address);
-    if (body.default_delivery_latitude !== undefined && body.default_delivery_latitude !== '') {
-      const lat = Number(body.default_delivery_latitude);
-      if (Number.isFinite(lat)) user.default_delivery_latitude = lat;
-    }
-    if (body.default_delivery_longitude !== undefined && body.default_delivery_longitude !== '') {
-      const lng = Number(body.default_delivery_longitude);
-      if (Number.isFinite(lng)) user.default_delivery_longitude = lng;
+    if (body.default_delivery_mtaa !== undefined) user.default_delivery_mtaa = String(body.default_delivery_mtaa).slice(0, 120);
+    if (body.default_delivery_address !== undefined) user.default_delivery_address = String(body.default_delivery_address).slice(0, 255);
+    if (
+      body.default_delivery_latitude !== undefined &&
+      body.default_delivery_latitude !== '' &&
+      body.default_delivery_longitude !== undefined &&
+      body.default_delivery_longitude !== ''
+    ) {
+      const coords = isValidLatLng(body.default_delivery_latitude, body.default_delivery_longitude);
+      if (!coords) return fail('Coordinates must be valid latitude (-90 to 90) and longitude (-180 to 180).', 422);
+      user.default_delivery_latitude = coords.lat;
+      user.default_delivery_longitude = coords.lng;
     }
     return ok(user, 'Default delivery address updated');
   }
@@ -1639,10 +1741,13 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   if (path === '/reservations/bulk' && method === 'POST') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const user = auth.user;
     const body = await parseBody(req);
-    const user = getAuthUser(req, store) ?? store.users[0];
     const items = Array.isArray(body.items) ? body.items : [];
     if (items.length === 0) return fail('Cart is empty.', 422);
+    if (items.length > 50) return fail('Too many items in a single order (max 50).', 422);
 
     const mode: DeliveryMode = ['pickup', 'drop_point', 'na_rider', 'sasa'].includes(body.delivery_mode)
       ? body.delivery_mode
@@ -1655,8 +1760,8 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     const destLng = body.delivery_longitude !== undefined && body.delivery_longitude !== null && body.delivery_longitude !== '' ? Number(body.delivery_longitude) : null;
     const dropPointId = body.drop_point_id ? Number(body.drop_point_id) : null;
 
-    if ((mode === 'na_rider' || mode === 'sasa') && (destLat === null || destLng === null || !Number.isFinite(destLat) || !Number.isFinite(destLng))) {
-      return fail('GPS coordinates are required for rider delivery. You can also choose pickup or a drop point.', 422);
+    if ((mode === 'na_rider' || mode === 'sasa') && !isValidLatLng(destLat, destLng)) {
+      return fail('Valid GPS coordinates are required for rider delivery. You can also choose pickup or a drop point.', 422);
     }
     if (mode === 'drop_point' && !dropPointId) {
       return fail('Please select a drop point.', 422);
@@ -1789,7 +1894,9 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
 
   const unassignedMatch = path.match(/^\/reservations\/(\d+)\/unassigned-action$/);
   if (unassignedMatch && method === 'POST') {
-    const user = getAuthUser(req, store) ?? store.users[0];
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const user = auth.user;
     const r = store.reservations.find((res) => res.id === Number(unassignedMatch[1]));
     if (!r) return fail('Reservation not found', 404);
     if (r.resident_id !== user.id && user.role !== 'admin') return fail('Forbidden', 403);
@@ -1827,15 +1934,26 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   if (path === '/reservations') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const user = auth.user;
     if (method === 'GET') {
       const statusFilter = sp.get('status');
-      return ok(statusFilter ? store.reservations.filter((r) => r.status === statusFilter) : store.reservations);
+      const traderIds = user.role === 'trader' ? getUserTraderIds(store, user.id) : new Set<number>();
+      const visible = store.reservations.filter((r) => {
+        if (user.role === 'admin') return true;
+        if (user.role === 'trader') return traderIds.has(r.trader_id) || r.resident_id === user.id;
+        return r.resident_id === user.id;
+      });
+      return ok(statusFilter ? visible.filter((r) => r.status === statusFilter) : visible);
     }
     if (method === 'POST') {
       const body = await parseBody(req);
-      const user = getAuthUser(req, store) ?? store.users[0];
-      const product = store.products.find((p) => p.id === Number(body.product_id)) ?? store.products[0];
-      const qty = Math.max(1, Number(body.quantity || 1));
+      const product = store.products.find((p) => p.id === Number(body.product_id));
+      if (!product) return fail('Product not found', 404);
+      const rawQty = Number(body.quantity || 1);
+      if (!Number.isFinite(rawQty) || rawQty < 1 || rawQty > 1000) return fail('Quantity must be between 1 and 1000.', 422);
+      const qty = Math.floor(rawQty);
       const unitPrice = Number(product.active_price ?? product.price);
       const subtotal = unitPrice * qty;
       const serviceFee = subtotal > 200 ? 10 : 0;
@@ -1844,8 +1962,11 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
         const trader = store.traders.find((t) => t.id === product.trader_id) ?? product.trader;
         const market = store.markets.find((m) => m.id === trader?.market_id) ?? trader?.market;
         if (market) {
-          const q = quoteMarketBasket(store, market, body.delivery_mode || 'na_rider', Number(body.delivery_latitude || 0), Number(body.delivery_longitude || 0), subtotal);
-          deliveryFee = q.delivery_fee;
+          const coords = isValidLatLng(body.delivery_latitude, body.delivery_longitude);
+          if (coords) {
+            const q = quoteMarketBasket(store, market, body.delivery_mode || 'na_rider', coords.lat, coords.lng, subtotal);
+            deliveryFee = q.delivery_fee;
+          }
         }
       }
       const id = store.nextId++;
@@ -1864,9 +1985,9 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
         total_amount: subtotal + serviceFee + deliveryFee,
         status: 'pending',
         delivery_option: Boolean(body.delivery_option),
-        delivery_mtaa: body.delivery_mtaa ?? user.default_delivery_mtaa ?? null,
-        delivery_address: body.delivery_address ?? user.default_delivery_address ?? null,
-        notes: body.notes ?? '',
+        delivery_mtaa: typeof body.delivery_mtaa === 'string' ? body.delivery_mtaa.slice(0, 120) : (user.default_delivery_mtaa ?? null),
+        delivery_address: typeof body.delivery_address === 'string' ? body.delivery_address.slice(0, 255) : (user.default_delivery_address ?? null),
+        notes: typeof body.notes === 'string' ? body.notes.slice(0, 500) : '',
         pickup_deadline: nowIso(3600 * 12 * 1000),
         created_at: nowIso(),
         product,
@@ -1880,63 +2001,151 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
 
   const resReceiptMatch = path.match(/^\/reservations\/(\d+)\/receipt$/);
   if (resReceiptMatch && method === 'GET') {
-    const r = store.reservations.find((x) => x.id === Number(resReceiptMatch[1])) ?? store.reservations[0];
-    const receiptText = `Soko Mtaa E-Receipt\nCode: ${r.reservation_code}\nItem: ${r.product?.name ?? 'Produce'} x${r.quantity}\nTotal: KES ${r.total_amount}\nStatus: ${r.status}\n`;
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const user = auth.user;
+    const r = store.reservations.find((x) => x.id === Number(resReceiptMatch[1]));
+    if (!r) return fail('Reservation not found', 404);
+    const traderIds = user.role === 'trader' ? getUserTraderIds(store, user.id) : new Set<number>();
+    const canView =
+      user.role === 'admin' ||
+      r.resident_id === user.id ||
+      traderIds.has(r.trader_id) ||
+      r.delivery_rider_id === user.id;
+    if (!canView) return fail('Forbidden', 403);
+    const safeCode = String(r.reservation_code || r.id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const receiptText = `Soko Mtaa E-Receipt\nCode: ${safeCode}\nItem: ${r.product?.name ?? 'Produce'} x${r.quantity}\nTotal: KES ${r.total_amount}\nStatus: ${r.status}\n`;
     return new NextResponse(receiptText, {
       status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
-        'Content-Disposition': `attachment; filename="Receipt_${r.reservation_code}.txt"`,
+        'Content-Disposition': `attachment; filename="Receipt_${safeCode}.txt"`,
       },
     });
   }
 
   const resMatch = path.match(/^\/reservations\/(\d+)(\/(cancel|complete|pay|status))?$/);
   if (resMatch) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const user = auth.user;
     const rId = Number(resMatch[1]);
     const sub = resMatch[3];
     const res = store.reservations.find((x) => x.id === rId);
     if (!res) return fail('Reservation not found', 404);
+    const traderIds = user.role === 'trader' ? getUserTraderIds(store, user.id) : new Set<number>();
+    const isOwner = res.resident_id === user.id;
+    const isTrader = traderIds.has(res.trader_id);
+    const isAdmin = user.role === 'admin';
+    if (!isOwner && !isTrader && !isAdmin && res.delivery_rider_id !== user.id) {
+      return fail('Forbidden', 403);
+    }
     if (method === 'GET') return ok(res);
-    if (sub === 'cancel') { res.status = 'cancelled'; return ok(res, 'Reservation cancelled'); }
-    if (sub === 'complete') { res.status = 'completed'; return ok(res, 'Reservation completed'); }
-    if (sub === 'pay') { res.status = 'paid'; return ok(res, 'Reservation paid'); }
+    if (sub === 'cancel') {
+      if (!isOwner && !isAdmin) return fail('Forbidden', 403);
+      if (res.status === 'completed' || res.status === 'cancelled') return fail('Cannot cancel this reservation.', 422);
+      res.status = 'cancelled';
+      return ok(res, 'Reservation cancelled');
+    }
+    if (sub === 'complete') {
+      if (!isTrader && !isAdmin) return fail('Forbidden', 403);
+      if (!['paid', 'ready'].includes(res.status)) return fail('Order must be paid or ready before completion.', 422);
+      res.status = 'completed';
+      return ok(res, 'Reservation completed');
+    }
+    if (sub === 'pay') {
+      if (!isOwner && !isAdmin) return fail('Forbidden', 403);
+      if (res.status !== 'pending') return fail('Only pending reservations can be paid.', 422);
+      res.status = 'paid';
+      return ok(res, 'Reservation paid');
+    }
     const body = await parseBody(req);
-    if (body.status) res.status = body.status;
+    const allowedTransitions: Record<string, string[]> = {
+      pending: ['cancelled'],
+      paid: ['ready', 'cancelled'],
+      ready: ['completed', 'cancelled'],
+    };
+    const nextStatus = String(body.status || '');
+    if (!isAdmin && !isTrader) return fail('Forbidden', 403);
+    if (!allowedTransitions[res.status]?.includes(nextStatus)) {
+      return fail(`Invalid status transition from ${res.status} to ${nextStatus}.`, 422);
+    }
+    res.status = nextStatus;
     return ok(res, 'Reservation updated');
   }
 
   if (path === '/resident/dashboard/stats' && method === 'GET') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const myRes = store.reservations.filter((r) => r.resident_id === auth.user.id);
+    const myNotifs = store.notifications.filter((n) => !n.user_id || n.user_id === auth.user.id);
     return ok({
-      active_reservations: store.reservations.filter((r) => ['pending', 'paid', 'ready'].includes(r.status)).length,
-      total_reservations: store.reservations.length,
-      unread_notifications: store.notifications.filter((n) => !n.is_read).length,
+      active_reservations: myRes.filter((r) => ['pending', 'paid', 'ready'].includes(r.status)).length,
+      total_reservations: myRes.length,
+      unread_notifications: myNotifs.filter((n) => !n.is_read).length,
       points: 185,
     });
   }
   if (path === '/resident/menu-counts' && method === 'GET') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const myRes = store.reservations.filter((r) => r.resident_id === auth.user.id);
+    const myNotifs = store.notifications.filter((n) => !n.user_id || n.user_id === auth.user.id);
     return ok({
-      reservations: store.reservations.filter((r) => r.status === 'pending').length,
-      notifications: store.notifications.filter((n) => !n.is_read).length,
+      reservations: myRes.filter((r) => r.status === 'pending').length,
+      notifications: myNotifs.filter((n) => !n.is_read).length,
       watchlist: store.watchlist.length,
     });
   }
-  if (path === '/resident/reviews' && method === 'GET') return ok(store.reviews);
-  if (path === '/resident/payments' && method === 'GET') return ok(store.payments);
+  if (path === '/resident/reviews' && method === 'GET') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    return ok(auth.user.role === 'admin' ? store.reviews : store.reviews.filter((r) => r.resident_id === auth.user.id));
+  }
+  if (path === '/resident/payments' && method === 'GET') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    return ok(auth.user.role === 'admin' ? store.payments : store.payments.filter((p) => p.user_id === auth.user.id));
+  }
   if (path === '/resident/complaints') {
-    if (method === 'GET') return ok(store.complaints);
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (method === 'GET') {
+      return ok(auth.user.role === 'admin' ? store.complaints : store.complaints.filter((c) => c.user_id === auth.user.id));
+    }
     const body = await parseBody(req);
-    const item = { id: store.nextId++, user_id: 1, market_id: 1, status: 'open', priority: 1, created_at: nowIso(), ...body };
+    const subject = String(body.subject || '').trim().slice(0, 160);
+    const description = String(body.description || '').trim().slice(0, 2000);
+    if (!subject || !description) return fail('Subject and description are required.', 422);
+    const item = {
+      id: store.nextId++,
+      user_id: auth.user.id,
+      market_id: Number(body.market_id) || 1,
+      trader_id: body.trader_id ? Number(body.trader_id) : null,
+      reservation_id: body.reservation_id ? Number(body.reservation_id) : null,
+      category: ['trader_conduct', 'product_quality', 'payment_dispute', 'cleanliness', 'security', 'water_sanitation', 'stall_allocation', 'other'].includes(body.category)
+        ? body.category
+        : 'other',
+      subject,
+      description,
+      status: 'open',
+      priority: 1,
+      created_at: nowIso(),
+    };
     store.complaints.unshift(item);
     return ok(item, 'Complaint submitted', 201);
   }
   if (path.startsWith('/resident/wallet')) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
     if (path.includes('transactions')) return ok(store.walletTransactions);
     if (method === 'POST') return ok({ balance: 1735, status: 'completed' }, 'Wallet updated');
     return ok({ balance: 1735, currency: 'KES', transactions: store.walletTransactions });
   }
 
   if (path === '/watchlist') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
     if (method === 'GET') return ok(store.products.filter((p) => store.watchlist.includes(p.id)));
     const body = await parseBody(req);
     const pid = Number(body.product_id);
@@ -1945,17 +2154,25 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
   const watchMatch = path.match(/^\/watchlist\/(\d+)$/);
   if (watchMatch && method === 'DELETE') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
     store.watchlist = store.watchlist.filter((id) => id !== Number(watchMatch[1]));
     return ok(null, 'Removed from watchlist');
   }
 
   if (path.startsWith('/payments/mpesa/')) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
     if (path.endsWith('/stkpush') && method === 'POST') {
       const body = await parseBody(req);
       if (Array.isArray(body.target_ids)) {
-        for (const id of body.target_ids) {
-          const r = store.reservations.find((x) => x.id === Number(id));
-          if (r) r.status = 'paid';
+        const targets = body.target_ids.map((id: unknown) => store.reservations.find((x) => x.id === Number(id)));
+        if (targets.some((r) => !r)) return fail('One or more reservations were not found.', 404);
+        if (auth.user.role !== 'admin' && targets.some((r) => r && r.resident_id !== auth.user.id)) {
+          return fail('Forbidden: you can only pay for your own reservations.', 403);
+        }
+        for (const r of targets) {
+          if (r && r.status === 'pending') r.status = 'paid';
         }
       }
       return ok({
@@ -1967,52 +2184,120 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     return ok({ status: 'completed', result_code: 0 });
   }
 
-  if (path === '/notifications') return ok(store.notifications);
+  if (path === '/notifications') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    return ok(store.notifications.filter((n) => !n.user_id || n.user_id === auth.user.id));
+  }
   if (path === '/notifications/read-all' && method === 'POST') {
-    store.notifications.forEach((n) => { n.is_read = true; });
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    store.notifications.forEach((n) => {
+      if (!n.user_id || n.user_id === auth.user.id) n.is_read = true;
+    });
     return ok(null, 'All notifications marked as read');
   }
   const notifReadMatch = path.match(/^\/notifications\/(\d+)\/read$/);
   if (notifReadMatch) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
     const n = store.notifications.find((x) => x.id === Number(notifReadMatch[1]));
-    if (n) n.is_read = true;
+    if (!n) return fail('Notification not found', 404);
+    if (n.user_id && n.user_id !== auth.user.id && auth.user.role !== 'admin') return fail('Forbidden', 403);
+    n.is_read = true;
     return ok(n, 'Marked as read');
   }
 
   if (path === '/notices') {
     if (method === 'GET') return ok(store.notices);
+    const auth = requireAdmin(req, store);
+    if (auth.error) return auth.error;
     const body = await parseBody(req);
-    const item = { id: store.nextId++, market_id: 1, type: 'general', audience: 'all', is_pinned: false, created_at: nowIso(), ...body };
+    const title = String(body.title || '').trim().slice(0, 160);
+    const content = String(body.content || '').trim().slice(0, 2000);
+    if (!title || !content) return fail('Title and content are required.', 422);
+    const item = {
+      id: store.nextId++,
+      market_id: Number(body.market_id) || 1,
+      created_by: auth.user.id,
+      title,
+      content,
+      type: ['general', 'event', 'maintenance', 'promotion', 'urgent'].includes(body.type) ? body.type : 'general',
+      audience: ['all', 'traders', 'residents'].includes(body.audience) ? body.audience : 'all',
+      is_pinned: Boolean(body.is_pinned),
+      created_at: nowIso(),
+    };
     store.notices.unshift(item);
     return ok(item, 'Notice created', 201);
   }
-  if (path === '/complaints') {
-    if (method === 'GET') return ok(store.complaints);
+  const resolveComplaintMatch = path.match(/^\/complaints\/(\d+)\/resolve$/);
+  if (resolveComplaintMatch && (method === 'PATCH' || method === 'POST')) {
+    const auth = requireAdmin(req, store);
+    if (auth.error) return auth.error;
+    const c = store.complaints.find((x) => x.id === Number(resolveComplaintMatch[1]));
+    if (!c) return fail('Complaint not found', 404);
     const body = await parseBody(req);
-    const item = { id: store.nextId++, user_id: 1, market_id: 1, status: 'open', priority: 1, created_at: nowIso(), ...body };
+    c.status = ['in_review', 'resolved', 'closed'].includes(body.status) ? body.status : 'resolved';
+    c.admin_response = typeof body.admin_response === 'string' ? body.admin_response.slice(0, 2000) : 'Resolved by admin';
+    c.resolved_by = auth.user.id;
+    c.resolved_at = nowIso();
+    return ok(c, 'Complaint updated');
+  }
+  if (path === '/complaints') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (method === 'GET') {
+      return ok(auth.user.role === 'admin' ? store.complaints : store.complaints.filter((c) => c.user_id === auth.user.id));
+    }
+    const body = await parseBody(req);
+    const subject = String(body.subject || '').trim().slice(0, 160);
+    const description = String(body.description || '').trim().slice(0, 2000);
+    if (!subject || !description) return fail('Subject and description are required.', 422);
+    const item = {
+      id: store.nextId++,
+      user_id: auth.user.id,
+      market_id: Number(body.market_id) || 1,
+      trader_id: body.trader_id ? Number(body.trader_id) : null,
+      reservation_id: body.reservation_id ? Number(body.reservation_id) : null,
+      category: ['trader_conduct', 'product_quality', 'payment_dispute', 'cleanliness', 'security', 'water_sanitation', 'stall_allocation', 'other'].includes(body.category)
+        ? body.category
+        : 'other',
+      subject,
+      description,
+      status: 'open',
+      priority: 1,
+      created_at: nowIso(),
+    };
     store.complaints.unshift(item);
     return ok(item, 'Complaint submitted', 201);
   }
   if (path === '/reports' && method === 'GET') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
     if (!Array.isArray(store.reports)) store.reports = [];
-    return ok(store.reports);
+    return ok(auth.user.role === 'admin' ? store.reports : store.reports.filter((r) => r.user_id === auth.user.id));
   }
   if (path === '/reports/activity' && method === 'POST') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (!['trader', 'admin'].includes(auth.user.role)) return fail('Forbidden: trader or admin access required.', 403);
     if (!Array.isArray(store.reports)) store.reports = [];
     const body = await parseBody(req);
+    const rType = ['revenue', 'activity', 'audit'].includes(String(body.type)) ? String(body.type) : 'activity';
+    const rFormat = body.format === 'xlsx' ? 'xlsx' : 'pdf';
     const typeLabel: Record<string, string> = {
       revenue: 'Financial Revenue Report',
       activity: 'Market Activity Report',
       audit: 'Security Audit Report',
     };
-    const rType = String(body.type || 'activity');
     const report = {
       id: store.nextId++,
-      title: body.title || `${typeLabel[rType] || 'System Report'} (${body.end_date || nowIso().slice(0, 10)})`,
+      user_id: auth.user.id,
+      title: String(body.title || `${typeLabel[rType]} (${String(body.end_date || nowIso().slice(0, 10)).slice(0, 10)})`).slice(0, 120),
       type: rType,
-      format: body.format === 'xlsx' ? 'xlsx' : 'pdf',
-      start_date: body.start_date || nowIso(-86400 * 30 * 1000).slice(0, 10),
-      end_date: body.end_date || nowIso().slice(0, 10),
+      format: rFormat,
+      start_date: String(body.start_date || nowIso(-86400 * 30 * 1000).slice(0, 10)).slice(0, 10),
+      end_date: String(body.end_date || nowIso().slice(0, 10)).slice(0, 10),
       created_at: nowIso(),
     };
     store.reports.unshift(report);
@@ -2020,74 +2305,106 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
   const reportDownloadMatch = path.match(/^\/reports\/(\d+)\/download$/);
   if (reportDownloadMatch && method === 'GET') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
     const report = (store.reports || []).find((r) => r.id === Number(reportDownloadMatch[1]));
     if (!report) return fail('Report not found', 404);
+    if (auth.user.role !== 'admin' && report.user_id !== auth.user.id) return fail('Forbidden', 403);
+    const safeFormat = report.format === 'xlsx' ? 'xlsx' : 'pdf';
+    const safeFilename = String(report.title || 'report').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'report';
     const csvRows = [
       ['Title', 'Type', 'Format', 'Start Date', 'End Date', 'Generated At'].join(','),
-      [report.title, report.type, report.format, report.start_date, report.end_date, report.created_at]
-        .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`)
+      [report.title, report.type, safeFormat, report.start_date, report.end_date, report.created_at]
+        .map(safeCsvCell)
         .join(','),
     ].join('\n');
     return new NextResponse(csvRows, {
       status: 200,
       headers: {
-        'Content-Type': report.format === 'xlsx' ? 'text/csv; charset=utf-8' : 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${String(report.title).replace(/\s+/g, '_')}.${report.format}"`,
+        'Content-Type': safeFormat === 'xlsx' ? 'text/csv; charset=utf-8' : 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${safeFilename}.${safeFormat}"`,
+        'X-Content-Type-Options': 'nosniff',
       },
     });
   }
   const reportDeleteMatch = path.match(/^\/reports\/(\d+)$/);
   if (reportDeleteMatch && method === 'DELETE') {
-    store.reports = (store.reports || []).filter((r) => r.id !== Number(reportDeleteMatch[1]));
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const report = (store.reports || []).find((r) => r.id === Number(reportDeleteMatch[1]));
+    if (!report) return fail('Report not found', 404);
+    if (auth.user.role !== 'admin' && report.user_id !== auth.user.id) return fail('Forbidden', 403);
+    store.reports = (store.reports || []).filter((r) => r.id !== report.id);
     return ok(null, 'Report deleted');
   }
 
   if (path === '/trader/me' && method === 'GET') {
-    const authUser = getAuthUser(req, store);
-    const trader = (authUser ? store.traders.find((t) => t.user_id === authUser.id) : null) ?? store.traders[0];
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const trader = store.traders.find((t) => t.user_id === auth.user.id);
+    if (!trader) return fail('Trader profile not found', 404);
     const market = store.markets.find((m) => m.id === trader.market_id) ?? trader.market ?? null;
     const stall = store.stalls.find((s) => s.id === trader.stall_id) ?? trader.stall ?? null;
     const user = store.users.find((u) => u.id === trader.user_id) ?? trader.user ?? null;
     return ok({ ...trader, market, stall, user });
   }
   if (path === '/trader/setup' || path === '/trader/update') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const authUser = auth.user;
+    if (path === '/trader/setup' && authUser.role !== 'resident' && authUser.role !== 'trader') {
+      return fail('Forbidden: only resident or trader accounts can set up a stall.', 403);
+    }
     const body = await parseBody(req);
-    const authUser = getAuthUser(req, store);
-    const trader = (authUser ? store.traders.find((t) => t.user_id === authUser.id) : null) ?? store.traders[0];
+    const trader = store.traders.find((t) => t.user_id === authUser.id);
+    if (!trader) return fail('Trader profile not found', 404);
     const market = store.markets.find((m) => m.id === Number(body.market_id ?? trader.market_id)) ?? trader.market ?? null;
     const isManaged = path === '/trader/update' && trader.stall_type === 'managed';
-    const updates = { ...body };
+
+    // Strict allowlist — never allow modifying verification_status, average_rating, user_id, or id
+    if (typeof body.business_name === 'string' && body.business_name.trim()) trader.business_name = body.business_name.trim().slice(0, 120);
+    if (typeof body.business_name_sw === 'string') trader.business_name_sw = body.business_name_sw.trim().slice(0, 120);
+    if (typeof body.description === 'string') trader.description = body.description.trim().slice(0, 1000);
+    if (typeof body.mpesa_number === 'string') trader.mpesa_number = body.mpesa_number.trim().slice(0, 20);
+    if (typeof body.opening_time === 'string') trader.opening_time = body.opening_time.trim().slice(0, 5);
+    if (typeof body.closing_time === 'string') trader.closing_time = body.closing_time.trim().slice(0, 5);
+    if (body.is_open !== undefined) trader.is_open = Boolean(body.is_open);
+    if (body.avatar_url !== undefined) {
+      const u = safeHttpUrl(body.avatar_url);
+      if (body.avatar_url && !u) return fail('Invalid avatar URL.', 422);
+      trader.avatar_url = u;
+    }
+    if (body.banner_url !== undefined) {
+      const u = safeHttpUrl(body.banner_url);
+      if (body.banner_url && !u) return fail('Invalid banner URL.', 422);
+      trader.banner_url = u;
+    }
+    if (body.permit_image_url !== undefined) {
+      const u = safeHttpUrl(body.permit_image_url);
+      if (body.permit_image_url && !u) return fail('Invalid permit URL.', 422);
+      trader.permit_image_url = u;
+    }
 
     if (isManaged) {
       // Managed traders cannot overwrite their own coordinates; lock them to the allocated market center
-      delete updates.latitude;
-      delete updates.longitude;
       if (market && market.latitude !== undefined && market.longitude !== undefined) {
         trader.latitude = Number(market.latitude);
         trader.longitude = Number(market.longitude);
       }
-    } else {
-      if (updates.latitude !== undefined && updates.latitude !== null && updates.latitude !== '') {
-        const lat = Number(updates.latitude);
-        if (Number.isFinite(lat)) updates.latitude = lat;
-        else delete updates.latitude;
-      } else if (updates.latitude === '' || updates.latitude === null) {
-        delete updates.latitude;
-      }
-      if (updates.longitude !== undefined && updates.longitude !== null && updates.longitude !== '') {
-        const lng = Number(updates.longitude);
-        if (Number.isFinite(lng)) updates.longitude = lng;
-        else delete updates.longitude;
-      } else if (updates.longitude === '' || updates.longitude === null) {
-        delete updates.longitude;
-      }
+    } else if (body.latitude !== undefined && body.latitude !== '' && body.longitude !== undefined && body.longitude !== '') {
+      const coords = isValidLatLng(body.latitude, body.longitude);
+      if (!coords) return fail('Coordinates must be valid latitude (-90 to 90) and longitude (-180 to 180).', 422);
+      trader.latitude = coords.lat;
+      trader.longitude = coords.lng;
     }
 
-    Object.assign(trader, updates);
+    if (path === '/trader/setup' && authUser.role === 'resident') {
+      authUser.role = 'trader';
+    }
+
     const resolvedMarket = store.markets.find((m) => m.id === trader.market_id) ?? market ?? null;
     const stall = store.stalls.find((s) => s.id === trader.stall_id) ?? trader.stall ?? null;
     const user = store.users.find((u) => u.id === trader.user_id) ?? trader.user ?? null;
-    // Keep nested product.trader references in sync so delivery fee calculations use updated coordinates immediately
     store.products.forEach((p) => {
       if (p.trader_id === trader.id) {
         p.trader = { ...trader, market: resolvedMarket, stall };
@@ -2096,17 +2413,27 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     return ok({ ...trader, market: resolvedMarket, stall, user }, 'Trader profile updated');
   }
   if ((path === '/trader/stats' || path === '/trader/analytics/stats') && method === 'GET') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (auth.user.role !== 'trader' && auth.user.role !== 'admin') return fail('Forbidden: trader access only.', 403);
+    const traderIds = getUserTraderIds(store, auth.user.id);
+    const myTrader = store.traders.find((t) => t.user_id === auth.user.id);
+    const myRes = auth.user.role === 'admin' ? store.reservations : store.reservations.filter((r) => traderIds.has(r.trader_id));
+    const myProds = auth.user.role === 'admin' ? store.products : store.products.filter((p) => traderIds.has(p.trader_id));
     return ok({
       total_revenue: 18450,
-      pending_reservations: store.reservations.filter((r) => r.status === 'pending').length,
-      completed_reservations: store.reservations.filter((r) => r.status === 'completed').length + 14,
-      low_stock_items: store.products.filter((p) => p.stock_status === 'low').length,
-      out_of_stock_items: store.products.filter((p) => p.stock_status === 'out_of_stock').length,
-      profile_views: store.traders[0].profile_views,
+      pending_reservations: myRes.filter((r) => r.status === 'pending').length,
+      completed_reservations: myRes.filter((r) => r.status === 'completed').length + 14,
+      low_stock_items: myProds.filter((p) => p.stock_status === 'low').length,
+      out_of_stock_items: myProds.filter((p) => p.stock_status === 'out_of_stock').length,
+      profile_views: myTrader?.profile_views ?? 0,
       growth: '+12.4%',
     });
   }
   if (path.startsWith('/trader/analytics')) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (auth.user.role !== 'trader' && auth.user.role !== 'admin') return fail('Forbidden: trader access only.', 403);
     if (path.includes('trends')) {
       const trends = buildTrends(7);
       return ok({
@@ -2119,61 +2446,128 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
         },
       });
     }
-    if (path.includes('products')) return ok(store.products.slice(0, 5));
-    return ok({ trends: buildTrends(7), top_products: store.products.slice(0, 5) });
+    const traderIds = getUserTraderIds(store, auth.user.id);
+    const myProds = auth.user.role === 'admin' ? store.products : store.products.filter((p) => traderIds.has(p.trader_id));
+    if (path.includes('products')) return ok(myProds.slice(0, 5));
+    return ok({ trends: buildTrends(7), top_products: myProds.slice(0, 5) });
   }
   const traderReadyMatch = path.match(/^\/trader\/reservations\/(\d+)\/ready$/);
   if (traderReadyMatch && method === 'POST') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (auth.user.role !== 'trader' && auth.user.role !== 'admin') return fail('Forbidden: trader access only.', 403);
     const r = store.reservations.find((item) => item.id === Number(traderReadyMatch[1]));
     if (!r) return fail('Reservation not found', 404);
+    const traderIds = getUserTraderIds(store, auth.user.id);
+    if (auth.user.role !== 'admin' && !traderIds.has(r.trader_id)) return fail('Forbidden', 403);
     r.status = 'ready';
     r.ready_at = nowIso();
     return ok(r, 'Order marked ready');
   }
-  if (path === '/trader/reservations/recent' || path === '/trader/reservations') return ok(store.reservations);
-  if (path === '/trader/reviews' || path.startsWith('/trader/reviews/')) return ok(store.reviews);
-  if (path === '/trader/complaints') return ok(store.complaints);
+  if (path === '/trader/reservations/recent' || path === '/trader/reservations') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (auth.user.role !== 'trader' && auth.user.role !== 'admin') return fail('Forbidden: trader access only.', 403);
+    const traderIds = getUserTraderIds(store, auth.user.id);
+    return ok(auth.user.role === 'admin' ? store.reservations : store.reservations.filter((r) => traderIds.has(r.trader_id)));
+  }
+  if (path === '/trader/reviews' || path.startsWith('/trader/reviews/')) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const traderIds = getUserTraderIds(store, auth.user.id);
+    return ok(auth.user.role === 'admin' ? store.reviews : store.reviews.filter((r) => traderIds.has(r.trader_id)));
+  }
+  if (path === '/trader/complaints') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const traderIds = getUserTraderIds(store, auth.user.id);
+    return ok(auth.user.role === 'admin' ? store.complaints : store.complaints.filter((c) => traderIds.has(c.trader_id)));
+  }
   if (path.startsWith('/trader/wallet')) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (auth.user.role !== 'trader' && auth.user.role !== 'admin') return fail('Forbidden: trader access only.', 403);
     if (path.includes('transactions')) return ok(store.walletTransactions);
     return ok({ balance: 14200, currency: 'KES', transactions: store.walletTransactions });
   }
-  if (path === '/fees' || path.startsWith('/fees/')) return ok(store.marketFees);
-  if (path === '/trader/stalls/available' && method === 'GET') return ok(store.stalls.filter((s) => s.status === 'available'));
+  if (path === '/fees' || path.startsWith('/fees/')) {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const traderIds = getUserTraderIds(store, auth.user.id);
+    return ok(auth.user.role === 'admin' ? store.marketFees : store.marketFees.filter((f) => traderIds.has(f.trader_id)));
+  }
+  if (path === '/trader/stalls/available' && method === 'GET') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    return ok(store.stalls.filter((s) => s.status === 'available'));
+  }
   if (path === '/trader/stall-application') {
-    if (method === 'GET') return ok(store.applications);
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const myTrader = store.traders.find((t) => t.user_id === auth.user.id);
+    if (method === 'GET') {
+      const traderIds = getUserTraderIds(store, auth.user.id);
+      return ok(auth.user.role === 'admin' ? store.applications : store.applications.filter((a) => traderIds.has(a.trader_id)));
+    }
+    if (!myTrader) return fail('Trader profile not found', 404);
     const body = await parseBody(req);
-    const item = { id: store.nextId++, trader_id: 1, market_id: 1, status: 'pending', created_at: nowIso(), ...body };
+    const item = {
+      id: store.nextId++,
+      trader_id: myTrader.id,
+      market_id: Number(body.market_id) || myTrader.market_id || 1,
+      preferred_stall_id: body.preferred_stall_id ? Number(body.preferred_stall_id) : null,
+      preferred_zone: typeof body.preferred_zone === 'string' ? body.preferred_zone.slice(0, 10) : null,
+      motivation: String(body.motivation || '').slice(0, 1000),
+      status: 'pending',
+      created_at: nowIso(),
+    };
     store.applications.unshift(item);
     return ok(item, 'Application submitted', 201);
   }
   if (path === '/trader/settings' || path === '/trader/mpesa-integration') {
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (auth.user.role !== 'trader' && auth.user.role !== 'admin') return fail('Forbidden: trader access only.', 403);
     if (method === 'GET') return ok({ is_open: true, opening_time: '06:00', closing_time: '18:30', mpesa_number: '0722334455' });
-    return ok(await parseBody(req), 'Settings saved');
+    const body = await parseBody(req);
+    const safeSettings = {
+      ...(body.is_open !== undefined ? { is_open: Boolean(body.is_open) } : {}),
+      ...(typeof body.opening_time === 'string' ? { opening_time: body.opening_time.slice(0, 5) } : {}),
+      ...(typeof body.closing_time === 'string' ? { closing_time: body.closing_time.slice(0, 5) } : {}),
+      ...(typeof body.mpesa_number === 'string' ? { mpesa_number: body.mpesa_number.slice(0, 20) } : {}),
+    };
+    return ok(safeSettings, 'Settings saved');
   }
 
   if (path === '/products') {
     if (method === 'GET') return ok(store.products);
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    if (auth.user.role !== 'trader' && auth.user.role !== 'admin') return fail('Forbidden: trader access required.', 403);
+    const myTrader = store.traders.find((t) => t.user_id === auth.user.id) ?? (auth.user.role === 'admin' ? store.traders[0] : null);
+    if (!myTrader) return fail('Trader profile not found', 404);
     const body = await parseBody(req);
     const cat = store.categories.find((c) => c.id === Number(body.category_id)) ?? store.categories[0];
-    const stockQty = Number(body.stock_quantity ?? 10);
+    const stockQty = Math.min(100000, Math.max(0, Math.floor(Number(body.stock_quantity ?? 10))));
+    const price = Math.max(1, Number(body.price || 100));
     const item = {
       id: store.nextId++,
-      trader_id: 1,
+      trader_id: myTrader.id,
       category_id: cat.id,
-      name: body.name || 'New Product',
-      name_sw: body.name_sw || null,
-      description: body.description || '',
-      price: Number(body.price || 100),
-      active_price: Number(body.price || 100),
-      unit: body.unit || 'piece',
+      name: String(body.name || 'New Product').slice(0, 120),
+      name_sw: typeof body.name_sw === 'string' ? body.name_sw.slice(0, 120) : null,
+      description: String(body.description || '').slice(0, 1000),
+      price,
+      active_price: price,
+      unit: String(body.unit || 'piece').slice(0, 40),
       stock_quantity: stockQty,
       stock_status: stockQty === 0 ? 'out_of_stock' : stockQty <= 5 ? 'low' : 'available',
-      image_url: null,
+      image_url: safeHttpUrl(body.image_url),
       is_active: true,
       is_boosted: false,
       total_reservations: 0,
       category: cat,
-      trader: store.traders[0],
+      trader: myTrader,
     };
     store.products.unshift(item);
     return ok(item, 'Product created', 201);
@@ -2183,14 +2577,32 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     const idx = store.products.findIndex((p) => p.id === Number(prodMatch[1]));
     if (idx === -1) return fail('Product not found', 404);
     if (method === 'GET') return ok(store.products[idx]);
+    const auth = requireAuth(req, store);
+    if (auth.error) return auth.error;
+    const traderIds = getUserTraderIds(store, auth.user.id);
+    if (auth.user.role !== 'admin' && !traderIds.has(store.products[idx].trader_id)) {
+      return fail('Forbidden: you do not own this product.', 403);
+    }
     if (method === 'PUT' || method === 'PATCH') {
       const body = await parseBody(req);
-      const updated = { ...store.products[idx], ...body };
-      if (body.price !== undefined) updated.active_price = Number(body.price);
-      if (body.stock_quantity !== undefined) {
-        const q = Number(body.stock_quantity);
+      const current = store.products[idx];
+      const updated = { ...current };
+      if (typeof body.name === 'string' && body.name.trim()) updated.name = body.name.trim().slice(0, 120);
+      if (typeof body.name_sw === 'string') updated.name_sw = body.name_sw.trim().slice(0, 120);
+      if (typeof body.description === 'string') updated.description = body.description.trim().slice(0, 1000);
+      if (typeof body.unit === 'string' && body.unit.trim()) updated.unit = body.unit.trim().slice(0, 40);
+      if (body.category_id !== undefined) updated.category_id = Number(body.category_id);
+      if (body.price !== undefined && Number.isFinite(Number(body.price)) && Number(body.price) >= 0) {
+        updated.price = Number(body.price);
+        updated.active_price = Number(body.price);
+      }
+      if (body.stock_quantity !== undefined && Number.isFinite(Number(body.stock_quantity))) {
+        const q = Math.min(100000, Math.max(0, Math.floor(Number(body.stock_quantity))));
+        updated.stock_quantity = q;
         updated.stock_status = q === 0 ? 'out_of_stock' : q <= 5 ? 'low' : 'available';
       }
+      if (body.is_active !== undefined) updated.is_active = Boolean(body.is_active);
+      if (body.image_url !== undefined) updated.image_url = safeHttpUrl(body.image_url);
       store.products[idx] = updated;
       return ok(updated, 'Product updated');
     }
@@ -2662,6 +3074,12 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     }
   }
 
+  // ── Admin-only guard for all remaining /admin/* routes ──────────────────
+  if (path.startsWith('/admin/')) {
+    const adminAuth = requireAdmin(req, store);
+    if (adminAuth.error) return adminAuth.error;
+  }
+
   if (path === '/admin/stats' && method === 'GET') {
     return ok({
       total_markets: store.markets.length,
@@ -3124,8 +3542,8 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   if (path === '/ai/suggest-description' && method === 'GET') {
-    const name = (sp.get('name') || '').trim();
-    const category = (sp.get('category') || '').trim();
+    const name = (sp.get('name') || '').trim().slice(0, 120);
+    const category = (sp.get('category') || '').trim().slice(0, 120);
     if (!name) return fail('Product name is required.', 422);
     const catLower = category.toLowerCase();
     const matchingProd = store.products.find((p) => p.name.toLowerCase().includes(name.toLowerCase()));

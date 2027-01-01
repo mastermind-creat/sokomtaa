@@ -41,30 +41,32 @@ class WithdrawalController extends Controller
         $fee        = (float) SystemSetting::get('withdrawal_fee', 5);
 
         $request->validate([
-            'amount'       => "required|numeric|min:{$minAmount}",
-            'mpesa_number' => 'nullable|string|max:20',
+            'amount'       => "required|numeric|min:{$minAmount}|max:500000",
+            'mpesa_number' => ['nullable', 'string', 'regex:/^(?:254|\+254|0)?(7|1)[0-9]{8}$/'],
         ]);
 
         $amount     = (float) $request->amount;
         $netAmount  = $amount - $fee;
+        if ($netAmount <= 0) {
+            return $this->error('Withdrawal amount must exceed the transaction fee.', 'INVALID_AMOUNT', 422);
+        }
         $mpesaPhone = $request->filled('mpesa_number')
             ? $request->mpesa_number
             : ($trader->mpesa_number ?? $user->phone);
 
         // Normalize phone: ensure it starts with 254
-        $mpesaPhone = preg_replace('/^0/', '254', preg_replace('/^\+/', '', $mpesaPhone));
+        $mpesaPhone = preg_replace('/^0/', '254', preg_replace('/^\+/', '', (string) $mpesaPhone));
 
-        // Load wallet
-        $wallet = $trader->wallet;
-        if (!$wallet || $wallet->balance < $amount) {
-            return $this->error(
-                "Insufficient wallet balance. Available: KES " . number_format($wallet?->balance ?? 0, 2),
-                'INSUFFICIENT_BALANCE',
-                422
-            );
-        }
+        return DB::transaction(function () use ($trader, $amount, $fee, $netAmount, $mpesaPhone) {
+            $wallet = \App\Models\Wallet::where('trader_id', $trader->id)->lockForUpdate()->first();
+            if (!$wallet || $wallet->balance < $amount) {
+                return $this->error(
+                    "Insufficient wallet balance. Available: KES " . number_format($wallet?->balance ?? 0, 2),
+                    'INSUFFICIENT_BALANCE',
+                    422
+                );
+            }
 
-        return DB::transaction(function () use ($trader, $wallet, $amount, $fee, $netAmount, $mpesaPhone) {
             // Pessimistically deduct balance before B2C call (refund on failure)
             $wallet->decrement('balance', $amount);
 
@@ -93,9 +95,7 @@ class WithdrawalController extends Controller
                     'failure_reason' => 'Could not connect to M-Pesa. Please try again.',
                 ]);
 
-                Log::error('B2C initiation failed for withdrawal #' . $withdrawal->id, [
-                    'response' => $b2cResponse,
-                ]);
+                Log::error('B2C initiation failed for withdrawal #' . $withdrawal->id);
 
                 return $this->error(
                     'Withdrawal failed: Could not reach M-Pesa. Your balance has not been deducted.',
@@ -127,13 +127,21 @@ class WithdrawalController extends Controller
      */
     public function b2cCallback(Request $request): JsonResponse
     {
-        $payload = $request->all();
-        Log::info('B2C Callback received', $payload);
+        if (!$this->isCallbackAuthorised($request)) {
+            Log::warning('B2C Callback rejected — source verification failed', ['ip' => $request->ip()]);
+            return response()->json(['ResultCode' => 1, 'ResultDesc' => 'Rejected'], 403);
+        }
 
-        $result        = $payload['Result'] ?? null;
-        $conversationId = $result['ConversationID'] ?? null;
+        $payload        = $request->all();
+        $result         = $payload['Result'] ?? null;
+        $conversationId = is_array($result) ? ($result['ConversationID'] ?? null) : null;
 
-        if (!$conversationId) {
+        Log::info('B2C Callback received', [
+            'conversation_id' => $conversationId,
+            'result_code'     => is_array($result) ? ($result['ResultCode'] ?? null) : null,
+        ]);
+
+        if (!is_string($conversationId) || $conversationId === '') {
             return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
         }
 
@@ -143,86 +151,116 @@ class WithdrawalController extends Controller
             return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
         }
 
-        $resultCode = $result['ResultCode'] ?? -1;
+        $resultCode = (int) ($result['ResultCode'] ?? -1);
 
-        if ($resultCode == 0) {
-            // Success
+        if ($resultCode === 0) {
             $transactionId = collect($result['ResultParameters']['ResultParameter'] ?? [])
                 ->firstWhere('Key', 'TransactionID')['Value'] ?? null;
 
-            $withdrawal->update([
-                'status'               => 'completed',
-                'mpesa_transaction_id' => $transactionId,
-                'completed_at'         => now(),
-            ]);
+            // Atomically claim processing -> completed so retries cannot double-process
+            $claimed = Withdrawal::whereKey($withdrawal->getKey())
+                ->where('status', 'processing')
+                ->update([
+                    'status'               => 'completed',
+                    'mpesa_transaction_id' => $transactionId,
+                    'completed_at'         => now(),
+                ]);
 
-            // Notify user/trader
-            if ($withdrawal->trader_id) {
-                $trader = $withdrawal->trader;
-                if ($trader?->user) {
-                    $this->notifications->send(
-                        $trader->user,
-                        'Withdrawal Successful 🎉',
-                        'KES ' . number_format($withdrawal->net_amount, 2) . ' has been sent to ' . $withdrawal->mpesa_number . '.',
-                        'withdrawal',
-                        ['withdrawal_id' => $withdrawal->id],
-                        true // also send SMS
-                    );
-                }
-            } elseif ($withdrawal->user_id) {
-                $user = $withdrawal->user;
-                if ($user) {
-                    $this->notifications->send(
-                        $user,
-                        'Withdrawal Successful 🎉',
-                        'KES ' . number_format($withdrawal->net_amount, 2) . ' has been sent to ' . $withdrawal->mpesa_number . '.',
-                        'withdrawal',
-                        ['withdrawal_id' => $withdrawal->id],
-                        true
-                    );
-                }
+            if (!$claimed) {
+                return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
+            }
+
+            if ($withdrawal->trader_id && $withdrawal->trader?->user) {
+                $this->notifications->send(
+                    $withdrawal->trader->user,
+                    'Withdrawal Successful',
+                    'KES ' . number_format($withdrawal->net_amount, 2) . ' has been sent to ' . $withdrawal->mpesa_number . '.',
+                    'withdrawal',
+                    ['withdrawal_id' => $withdrawal->id],
+                    true
+                );
+            } elseif ($withdrawal->user_id && $withdrawal->user) {
+                $this->notifications->send(
+                    $withdrawal->user,
+                    'Withdrawal Successful',
+                    'KES ' . number_format($withdrawal->net_amount, 2) . ' has been sent to ' . $withdrawal->mpesa_number . '.',
+                    'withdrawal',
+                    ['withdrawal_id' => $withdrawal->id],
+                    true
+                );
             }
         } else {
-            // Failed — refund wallet
-            $withdrawal->update([
-                'status'         => 'failed',
-                'failure_reason' => $result['ResultDesc'] ?? 'M-Pesa transfer failed.',
-            ]);
+            // Atomically claim processing -> failed so replayed callbacks can NEVER double-refund
+            $claimed = DB::transaction(function () use ($withdrawal, $result) {
+                $updated = Withdrawal::whereKey($withdrawal->getKey())
+                    ->where('status', 'processing')
+                    ->update([
+                        'status'         => 'failed',
+                        'failure_reason' => (string) ($result['ResultDesc'] ?? 'M-Pesa transfer failed.'),
+                    ]);
 
-            if ($withdrawal->trader_id) {
-                // Refund trader
-                $withdrawal->trader->wallet?->increment('balance', $withdrawal->amount);
-                
-                $trader = $withdrawal->trader;
-                if ($trader?->user) {
-                    $this->notifications->send(
-                        $trader->user,
-                        'Withdrawal Failed',
-                        'Your withdrawal of KES ' . number_format($withdrawal->amount, 2) . ' failed. Your wallet has been refunded.',
-                        'withdrawal',
-                        ['withdrawal_id' => $withdrawal->id],
-                        false
-                    );
+                if (!$updated) {
+                    return false;
                 }
-            } elseif ($withdrawal->user_id) {
-                // Refund rider
-                $withdrawal->user->riderProfile?->increment('earnings_balance', $withdrawal->amount);
-                
-                $user = $withdrawal->user;
-                if ($user) {
-                    $this->notifications->send(
-                        $user,
-                        'Withdrawal Failed',
-                        'Your withdrawal of KES ' . number_format($withdrawal->amount, 2) . ' failed. Your wallet has been refunded.',
-                        'withdrawal',
-                        ['withdrawal_id' => $withdrawal->id],
-                        false
-                    );
+
+                if ($withdrawal->trader_id) {
+                    $wallet = \App\Models\Wallet::where('trader_id', $withdrawal->trader_id)->lockForUpdate()->first();
+                    $wallet?->increment('balance', $withdrawal->amount);
+                } elseif ($withdrawal->user_id) {
+                    $rider = \App\Models\DeliveryProfile::where('user_id', $withdrawal->user_id)->lockForUpdate()->first();
+                    $rider?->increment('earnings_balance', $withdrawal->amount);
                 }
+
+                return true;
+            });
+
+            if (!$claimed) {
+                return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
+            }
+
+            if ($withdrawal->trader_id && $withdrawal->trader?->user) {
+                $this->notifications->send(
+                    $withdrawal->trader->user,
+                    'Withdrawal Failed',
+                    'Your withdrawal of KES ' . number_format($withdrawal->amount, 2) . ' failed. Your wallet has been refunded.',
+                    'withdrawal',
+                    ['withdrawal_id' => $withdrawal->id],
+                    false
+                );
+            } elseif ($withdrawal->user_id && $withdrawal->user) {
+                $this->notifications->send(
+                    $withdrawal->user,
+                    'Withdrawal Failed',
+                    'Your withdrawal of KES ' . number_format($withdrawal->amount, 2) . ' failed. Your wallet has been refunded.',
+                    'withdrawal',
+                    ['withdrawal_id' => $withdrawal->id],
+                    false
+                );
             }
         }
 
         return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
+    }
+
+    protected function isCallbackAuthorised(Request $request): bool
+    {
+        $secret     = (string) config('mpesa.callback_secret', '');
+        $allowedIps = (array) config('mpesa.callback_allowed_ips', []);
+
+        if ($secret === '' && empty($allowedIps)) {
+            return true;
+        }
+
+        if (!empty($allowedIps) && !in_array($request->ip(), $allowedIps, true)) {
+            return false;
+        }
+
+        if ($secret !== '') {
+            $provided = (string) $request->query('token', $request->header('X-Mpesa-Callback-Token', ''));
+            return hash_equals($secret, $provided);
+        }
+
+        return true;
     }
 
     /**

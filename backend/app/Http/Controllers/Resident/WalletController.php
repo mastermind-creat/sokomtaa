@@ -68,19 +68,20 @@ class WalletController extends Controller
     public function withdraw(Request $request): JsonResponse
     {
         $request->validate([
-            'amount' => 'required|numeric|min:50',
-            'phone' => 'required|string',
+            'amount' => 'required|numeric|min:50|max:500000',
+            'phone'  => ['required', 'string', 'regex:/^(?:254|\+254|0)?(7|1)[0-9]{8}$/'],
         ]);
 
         /** @var \App\Models\User $user */
         $user = Auth::user();
-        $wallet = $user->wallet;
 
-        if (!$wallet || $wallet->balance < $request->amount) {
-            return $this->error('Insufficient wallet balance.', 'INSUFFICIENT_FUNDS', 422);
-        }
+        return DB::transaction(function () use ($request, $user) {
+            $wallet = Wallet::where('user_id', $user->id)->lockForUpdate()->first();
 
-        return DB::transaction(function () use ($request, $user, $wallet) {
+            if (!$wallet || $wallet->balance < $request->amount) {
+                return $this->error('Insufficient wallet balance.', 'INSUFFICIENT_FUNDS', 422);
+            }
+
             // 1. Deduct from wallet
             $wallet->balance -= $request->amount;
             $wallet->save();

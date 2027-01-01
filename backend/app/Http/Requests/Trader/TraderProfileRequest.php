@@ -50,12 +50,12 @@ class TraderProfileRequest extends FormRequest
             // ── Cloudinary URL fields (client-side upload result) ────────────
             // These are sent as plain strings after the frontend uploads to
             // Cloudinary directly and then PUTs the resulting URL to update.
-            'avatar_url'       => 'sometimes|nullable|string|max:2048',
-            'banner_url'       => 'sometimes|nullable|string|max:2048',
-            'permit_image_url' => 'sometimes|nullable|string|max:2048',
-            'id_front_url'     => 'sometimes|nullable|string|max:2048',
-            'id_back_url'      => 'sometimes|nullable|string|max:2048',
-            'selfie_url'       => 'sometimes|nullable|string|max:2048',
+            'avatar_url'       => 'sometimes|nullable|url:http,https|max:2048',
+            'banner_url'       => 'sometimes|nullable|url:http,https|max:2048',
+            'permit_image_url' => 'sometimes|nullable|url:http,https|max:2048',
+            'id_front_url'     => 'sometimes|nullable|url:http,https|max:2048',
+            'id_back_url'      => 'sometimes|nullable|url:http,https|max:2048',
+            'selfie_url'       => 'sometimes|nullable|url:http,https|max:2048',
         ];
     }
 

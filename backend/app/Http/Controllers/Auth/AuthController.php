@@ -71,12 +71,13 @@ class AuthController extends Controller
             $message = 'Account created! Please check your email to verify your account.';
         } else {
             // SMS OTP
-            $otp = rand(100000, 999999);
+            $otp = (string) random_int(100000, 999999);
             Cache::put("otp_{$user->id}", $otp, now()->addMinutes(config('otp.expiry_minutes', 10)));
+            Cache::forget("otp_attempts_{$user->id}");
             $smsService = app(TalkSasaService::class);
             $smsService->sendSms($user->phone, "Soko Mtaa: Your verification code is {$otp}. Please do not share it with anyone.");
-            Log::info("OTP for {$user->phone}: {$otp}");
-            if (config('app.debug')) { $debugData['debug_otp'] = $otp; }
+            Log::info('Verification OTP dispatched', ['user_id' => $user->id]);
+            if (app()->environment(['local', 'testing']) && config('app.debug')) { $debugData['debug_otp'] = $otp; }
             $message = 'Account created! Please enter the OTP sent to your phone number.';
         }
 
@@ -102,19 +103,17 @@ class AuthController extends Controller
         // Detect email vs phone — if it contains @ treat as email
         if (str_contains($identifier, '@')) {
             $user = User::where('email', $identifier)->first();
-            if (!$user) {
-                return $this->error('No account found with that email address.', 'AUTH_FAILED', 422);
-            }
         } else {
             $phone = $this->normalizePhone($identifier);
             $user  = User::where('phone', $phone)->first();
-            if (!$user) {
-                return $this->error('No account found with that phone number.', 'AUTH_FAILED', 422);
-            }
         }
 
-        if (!Hash::check($request->password, $user->password)) {
-            return $this->error('Incorrect password. Please try again.', 'AUTH_FAILED', 422);
+        if (!$user || !Hash::check($request->password, $user->password)) {
+            return $this->error('Invalid credentials. Please check your details and try again.', 'AUTH_FAILED', 422);
+        }
+
+        if (isset($user->is_active) && !$user->is_active) {
+            return $this->error('This account has been deactivated. Please contact support.', 'ACCOUNT_DISABLED', 403);
         }
 
         return $this->success([
@@ -153,7 +152,7 @@ class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $request->user()->currentAccessToken()->delete();
+        $request->user()->currentAccessToken()?->delete();
 
         return $this->success(null, 'Logged out successfully.');
     }
@@ -175,10 +174,19 @@ class AuthController extends Controller
     {
         $request->validate(['otp' => 'required|string|size:6']);
 
-        $user      = $request->user();
+        $user       = $request->user();
+        $attemptKey = "otp_attempts_{$user->id}";
+        $attempts   = (int) Cache::get($attemptKey, 0);
+
+        if ($attempts >= 5) {
+            Cache::forget("otp_{$user->id}");
+            return $this->error('Too many invalid attempts. Please request a new OTP.', 'OTP_LOCKED', 429);
+        }
+
         $cachedOtp = Cache::get("otp_{$user->id}");
 
-        if (!$cachedOtp || $cachedOtp != $request->otp) {
+        if (!$cachedOtp || !hash_equals((string) $cachedOtp, (string) $request->otp)) {
+            Cache::put($attemptKey, $attempts + 1, now()->addMinutes(config('otp.expiry_minutes', 10)));
             return $this->error('The OTP is incorrect or has expired.', 'INVALID_OTP', 422);
         }
 
@@ -188,6 +196,7 @@ class AuthController extends Controller
         ]);
 
         Cache::forget("otp_{$user->id}");
+        Cache::forget($attemptKey);
 
         return $this->success($this->formatUser($user->fresh()), 'Phone number verified successfully.');
     }
@@ -196,17 +205,18 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        $otp = rand(100000, 999999);
+        $otp = (string) random_int(100000, 999999);
         Cache::put("otp_{$user->id}", $otp, now()->addMinutes(config('otp.expiry_minutes', 10)));
+        Cache::forget("otp_attempts_{$user->id}");
 
         $smsService = app(TalkSasaService::class);
         $message = "Soko Mtaa: Your verification code is {$otp}. Please do not share it with anyone.";
         $smsService->sendSms($user->phone, $message);
 
-        Log::info("OTP for {$user->phone} (resent): {$otp}");
+        Log::info('Verification OTP resent', ['user_id' => $user->id]);
 
         $data = [];
-        if (config('app.debug')) {
+        if (app()->environment(['local', 'testing']) && config('app.debug')) {
             $data['debug_otp'] = $otp;
         }
 
@@ -225,25 +235,27 @@ class AuthController extends Controller
         $phone = $this->normalizePhone($request->phone);
         $user  = User::where('phone', $phone)->first();
 
+        // Always return generic success to prevent phone enumeration
         if (!$user) {
-            return $this->error('The selected phone number is not registered.', 'VALIDATION_FAILED', 422);
+            return $this->success([], 'If that phone number is registered, a password reset code has been sent.');
         }
 
-        $otp = rand(100000, 999999);
+        $otp = (string) random_int(100000, 999999);
         Cache::put("pwd_reset_otp_{$user->phone}", $otp, now()->addMinutes(10));
+        Cache::forget("pwd_reset_attempts_{$user->phone}");
 
         $smsService = app(TalkSasaService::class);
         $message = "Soko Mtaa: Your password reset code is {$otp}. It expires in 10 minutes.";
         $smsService->sendSms($user->phone, $message);
 
-        Log::info("Password reset OTP sent to {$user->phone}");
+        Log::info('Password reset OTP dispatched via SMS', ['user_id' => $user->id]);
 
         $data = [];
-        if (config('app.debug')) {
+        if (app()->environment(['local', 'testing']) && config('app.debug')) {
             $data['debug_otp'] = $otp;
         }
 
-        return $this->success($data, 'Password reset code sent to your phone.');
+        return $this->success($data, 'If that phone number is registered, a password reset code has been sent.');
     }
 
     private function forgotPasswordByEmail(Request $request): JsonResponse
@@ -257,21 +269,21 @@ class AuthController extends Controller
             return $this->success(null, 'If that email is registered, a reset code has been sent.');
         }
 
-        $otp = rand(100000, 999999);
+        $otp = (string) random_int(100000, 999999);
         Cache::put("pwd_reset_otp_email_{$user->id}", $otp, now()->addMinutes(10));
+        Cache::forget("pwd_reset_attempts_email_{$user->id}");
 
         try {
             \Illuminate\Support\Facades\Mail::to($user->email)
-                ->send(new \App\Mail\PasswordResetMailable($user, (string) $otp));
+                ->send(new \App\Mail\PasswordResetMailable($user, $otp));
         } catch (\Throwable $e) {
             Log::error('Password reset email failed', ['user_id' => $user->id, 'error' => $e->getMessage()]);
-            // Non-blocking — still return success so the user can retry
         }
 
-        Log::info("Password reset OTP emailed to user #{$user->id}");
+        Log::info('Password reset OTP emailed', ['user_id' => $user->id]);
 
         $data = [];
-        if (config('app.debug')) {
+        if (app()->environment(['local', 'testing']) && config('app.debug')) {
             $data['debug_otp'] = $otp;
         }
 
@@ -297,16 +309,26 @@ class AuthController extends Controller
                 ],
             ]);
 
-            $user      = User::where('email', $request->email)->firstOrFail();
-            $cacheKey  = "pwd_reset_otp_email_{$user->id}";
+            $user       = User::where('email', $request->email)->firstOrFail();
+            $cacheKey   = "pwd_reset_otp_email_{$user->id}";
+            $attemptKey = "pwd_reset_attempts_email_{$user->id}";
+            $attempts   = (int) Cache::get($attemptKey, 0);
+
+            if ($attempts >= 5) {
+                Cache::forget($cacheKey);
+                return $this->error('Too many invalid attempts. Please request a new reset code.', 'OTP_LOCKED', 429);
+            }
+
             $cachedOtp = Cache::get($cacheKey);
 
-            if (!$cachedOtp || $cachedOtp != $request->otp) {
+            if (!$cachedOtp || !hash_equals((string) $cachedOtp, (string) $request->otp)) {
+                Cache::put($attemptKey, $attempts + 1, now()->addMinutes(10));
                 return $this->error('The reset code is incorrect or has expired.', 'INVALID_OTP', 422);
             }
 
             $user->update(['password' => Hash::make($request->password)]);
             Cache::forget($cacheKey);
+            Cache::forget($attemptKey);
             $user->tokens()->delete();
 
             return $this->success(null, 'Password has been reset successfully. You can now login.');
@@ -331,16 +353,27 @@ class AuthController extends Controller
             ],
         ]);
 
-        $cachedOtp = Cache::get("pwd_reset_otp_{$request->phone}");
+        $cacheKey   = "pwd_reset_otp_{$request->phone}";
+        $attemptKey = "pwd_reset_attempts_{$request->phone}";
+        $attempts   = (int) Cache::get($attemptKey, 0);
 
-        if (!$cachedOtp || $cachedOtp != $request->otp) {
+        if ($attempts >= 5) {
+            Cache::forget($cacheKey);
+            return $this->error('Too many invalid attempts. Please request a new reset code.', 'OTP_LOCKED', 429);
+        }
+
+        $cachedOtp = Cache::get($cacheKey);
+
+        if (!$cachedOtp || !hash_equals((string) $cachedOtp, (string) $request->otp)) {
+            Cache::put($attemptKey, $attempts + 1, now()->addMinutes(10));
             return $this->error('The reset code is incorrect or has expired.', 'INVALID_OTP', 422);
         }
 
         $user = User::where('phone', $request->phone)->first();
         $user->update(['password' => Hash::make($request->password)]);
 
-        Cache::forget("pwd_reset_otp_{$request->phone}");
+        Cache::forget($cacheKey);
+        Cache::forget($attemptKey);
         $user->tokens()->delete();
 
         return $this->success(null, 'Password has been reset successfully. You can now login.');

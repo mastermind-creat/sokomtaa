@@ -73,12 +73,23 @@ class ReportController extends Controller
     public function generateActivityReport(Request $request)
     {
         try {
-            $type   = $request->input('type', 'revenue'); // revenue | activity | audit
-            $format = $request->input('format', 'pdf');   // pdf | xlsx
+            if (!in_array($request->user()->role, ['trader', 'admin'], true)) {
+                return response()->json(['message' => 'Unauthorized.'], 403);
+            }
+
+            $validated = $request->validate([
+                'type'       => 'sometimes|in:revenue,activity,audit',
+                'format'     => 'sometimes|in:pdf,xlsx',
+                'start_date' => 'sometimes|nullable|date',
+                'end_date'   => 'sometimes|nullable|date',
+            ]);
+
+            $type   = $validated['type'] ?? 'revenue'; // revenue | activity | audit
+            $format = $validated['format'] ?? 'pdf';   // pdf | xlsx
 
             try {
-                $startDate = Carbon::parse($request->input('start_date', now()->startOfMonth()->toDateString()))->startOfDay();
-                $endDate   = Carbon::parse($request->input('end_date',   now()->toDateString()))->endOfDay();
+                $startDate = Carbon::parse($validated['start_date'] ?? now()->startOfMonth()->toDateString())->startOfDay();
+                $endDate   = Carbon::parse($validated['end_date'] ?? now()->toDateString())->endOfDay();
             } catch (\Exception $e) {
                 $startDate = now()->startOfMonth()->startOfDay();
                 $endDate   = now()->endOfDay();
@@ -322,7 +333,12 @@ class ReportController extends Controller
                 'file_path'    => $path,
                 'status'       => 'completed',
                 'generated_at' => now(),
-                'parameters'   => $request->all(),
+                'parameters'   => [
+                    'type'       => $type,
+                    'format'     => $format,
+                    'start_date' => $startDate->toDateString(),
+                    'end_date'   => $endDate->toDateString(),
+                ],
                 'metadata'     => [
                     'total_amount' => collect($data)->sum('total_amount'),
                     'count'        => count($data),
@@ -336,10 +352,18 @@ class ReportController extends Controller
                 'download_url' => asset('storage/' . $path)
             ]);
 
-        } catch (\Throwable $e) {
+        } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
-                'message' => 'Failed to generate report: ' . $e->getMessage(),
-                'trace'   => $e->getTraceAsString()
+                'message' => 'Invalid report parameters.',
+                'errors'  => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Report generation failed', [
+                'user_id' => $request->user()?->id,
+                'error'   => $e->getMessage(),
+            ]);
+            return response()->json([
+                'message' => 'Failed to generate report. Please try again.',
             ], 500);
         }
     }
@@ -350,13 +374,21 @@ class ReportController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        if (!Storage::disk('public')->exists($report->file_path)) {
+        $safePath = (string) $report->file_path;
+        if (!str_starts_with($safePath, 'reports/') || str_contains($safePath, '..') || str_contains($safePath, '\\')) {
+            return response()->json(['message' => 'Invalid report path'], 400);
+        }
+
+        if (!Storage::disk('public')->exists($safePath)) {
             return response()->json(['message' => 'File not found'], 404);
         }
 
+        $safeFormat = in_array($report->format, ['pdf', 'xlsx'], true) ? $report->format : 'pdf';
+        $safeTitle  = Str::slug($report->title) ?: 'report';
+
         return response()->download(
-            storage_path('app/public/' . $report->file_path),
-            $report->title . '.' . $report->format
+            storage_path('app/public/' . $safePath),
+            $safeTitle . '.' . $safeFormat
         );
     }
 

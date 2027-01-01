@@ -108,8 +108,10 @@ class TraderProfileController extends Controller
                 'banner_url'          => $bannerUrl,
             ]);
 
-            // Update User Role to Trader (if not already)
-            $user->update(['role' => 'trader']);
+            // Only upgrade resident accounts to trader; never overwrite admin/delivery roles
+            if ($user->role === 'resident') {
+                $user->update(['role' => 'trader']);
+            }
 
             // Notify Admins about new registration
             $admins = \App\Models\User::where('role', 'admin')->get();
@@ -442,9 +444,9 @@ class TraderProfileController extends Controller
     public function updateKycUrls(\Illuminate\Http\Request $request): JsonResponse
     {
         $request->validate([
-            'id_front_url' => 'sometimes|string',
-            'id_back_url' => 'sometimes|string',
-            'selfie_url' => 'sometimes|string',
+            'id_front_url' => 'sometimes|url:http,https|max:2048',
+            'id_back_url'  => 'sometimes|url:http,https|max:2048',
+            'selfie_url'   => 'sometimes|url:http,https|max:2048',
         ]);
 
         $trader = $request->user()->trader;
