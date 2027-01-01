@@ -1286,6 +1286,15 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     });
   }
 
+  if (path === '/delivery/bands' && method === 'GET') {
+    const sorted = [...store.deliveryFeeBands].sort((a, b) => a.min_km - b.min_km);
+    return ok({
+      bands: sorted,
+      max_delivery_distance_km: getMaxBandKm(sorted),
+      fee_version: getFeeVersion(store.deliverySettings),
+    });
+  }
+
   if (path === '/auth/login' && method === 'POST') {
     const body = await parseBody(req);
     const identifier = String(body.identifier || body.email || body.phone || '').trim();
@@ -3109,6 +3118,41 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   if (path.startsWith('/admin/maintenance/')) {
     if (path.includes('toggle')) store.maintenanceMode = !store.maintenanceMode;
     return ok({ maintenance_mode: store.maintenanceMode }, 'Maintenance action completed');
+  }
+
+  if (path === '/ai/suggest-description' && method === 'GET') {
+    const name = (sp.get('name') || '').trim();
+    const category = (sp.get('category') || '').trim();
+    if (!name) return fail('Product name is required.', 422);
+    const catLower = category.toLowerCase();
+    const matchingProd = store.products.find((p) => p.name.toLowerCase().includes(name.toLowerCase()));
+    const unit = sp.get('unit') || matchingProd?.unit || 'pack';
+    const isProduce = /veg|mboga|fruit|matunda|herb|spice|viungo|dairy|milk|egg|fish|meat/.test(catLower) ||
+      /tomato|nyanya|sukuma|kale|onion|vitunguu|avocado|mango|banana|ndizi|milk|egg|dhania|coriander|spinach|cabbage|carrot/.test(name.toLowerCase());
+    const suggestion = isProduce
+      ? `Farm-fresh ${name}${category ? ` from our ${category.toLowerCase()} selection` : ''}, hand-picked daily for top quality and natural flavour. Sold per ${unit} at a fair neighbourhood price—ideal for quick home cooking. Karibu ujipatie mali safi leo!`
+      : `Quality ${name}${category ? ` (${category})` : ''} stocked fresh for our neighbourhood customers. Reliable value per ${unit}, ready for quick stall pickup or Niletee delivery. Karibu ujionee ubora wake!`;
+    return ok({ suggestion, product_name: name, category: category || null });
+  }
+
+  if (path === '/ai/trends' && method === 'GET') {
+    const topProducts = [...store.products]
+      .sort((a, b) => Number(b.total_reservations || 0) - Number(a.total_reservations || 0))
+      .slice(0, 5)
+      .map((p) => p.name);
+    return ok({
+      trends: topProducts,
+      top_products: [...store.products]
+        .sort((a, b) => Number(b.total_reservations || 0) - Number(a.total_reservations || 0))
+        .slice(0, 5)
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          price: p.active_price ?? p.price,
+          unit: p.unit,
+          total_reservations: p.total_reservations ?? 0,
+        })),
+    });
   }
 
   if (method === 'GET') {

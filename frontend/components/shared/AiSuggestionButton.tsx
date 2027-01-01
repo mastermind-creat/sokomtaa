@@ -26,9 +26,12 @@ export default function AiSuggestionButton({ productName, category, onSuggestion
             const res = await api.get('/ai/suggest-description', {
                 params: { name: productName, category }
             });
-            if (res.data.suggestion) {
-                onSuggestion(res.data.suggestion);
+            const suggestion = (res as any)?.data?.suggestion ?? (res as any)?.suggestion;
+            if (suggestion) {
+                onSuggestion(suggestion);
                 toast.success('AI Suggestion generated!');
+            } else {
+                toast.error('No suggestion returned. Try again.');
             }
         } catch (err) {
             toast.error('AI Suggestion failed. Try again.');

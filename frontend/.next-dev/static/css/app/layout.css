@@ -1525,8 +1525,11 @@
   .max-w-\[80px\] {
     max-width: 80px;
   }
-  .max-w-\[85\%\] {
-    max-width: 85%;
+  .max-w-\[88\%\] {
+    max-width: 88%;
+  }
+  .max-w-\[92\%\] {
+    max-width: 92%;
   }
   .max-w-\[120px\] {
     max-width: 120px;
@@ -5758,6 +5761,9 @@
     }
     .hover\:bg-neutral-100:hover {
       background-color: var(--color-neutral-100);
+    }
+    .hover\:bg-neutral-200:hover {
+      background-color: var(--color-neutral-200);
     }
     .hover\:bg-red-50:hover {
       background-color: var(--color-red-50);

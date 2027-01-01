@@ -3,31 +3,176 @@ import { createGroq } from '@ai-sdk/groq';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { ChatAction, Product } from '@/types';
 
-// A resident payment turn chains search → products → reserve → pay, which can
-// exceed 30s and surface to the user as a generic "technical difficulties"
-// message. 60s is the ceiling on Vercel's Hobby plan.
 export const maxDuration = 60;
 
-// ── Helper: call Laravel API with user token ──────────────────────────────────
-async function laravelFetch(path: string, token: string, options: RequestInit = {}) {
-  // Use server-side API_URL for route handlers; it resolves 127.0.0.1 reliably
-  const apiUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api';
-  return fetch(`${apiUrl}${path}`, {
+interface IncomingMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+interface IncomingCartItem {
+  id: number;
+  name?: string;
+  price?: number;
+  active_price?: number;
+  unit?: string;
+  quantity?: number;
+  cartQuantity?: number;
+}
+
+interface AgentReply {
+  response: string;
+  actions: ChatAction[];
+  suggestions?: string[];
+  mode?: 'llm' | 'direct';
+}
+
+const DEFAULT_LAT = -1.286389;
+const DEFAULT_LNG = 36.817223;
+
+function resolveApiBase(req: Request): string {
+  const configured = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || '';
+  if (configured && configured.startsWith('http')) {
+    return configured.replace(/\/$/, '');
+  }
+  try {
+    const url = new URL(req.url);
+    return `${url.origin}/api`;
+  } catch {
+    return 'http://127.0.0.1:3000/api';
+  }
+}
+
+async function apiFetch(baseUrl: string, path: string, token: string | null, options: RequestInit = {}) {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return fetch(`${baseUrl}${path}`, {
     ...options,
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-      ...(options.headers ?? {}),
-    },
+    headers,
+    cache: 'no-store',
   });
 }
 
-// ── Replay tool side effects in the browser ──────────────────────────────────
-// The cart is a persisted Zustand store and the order history is React Query
-// cache, so nothing a tool does on the server is visible until the client
-// applies it. Every mutating tool reports an action; they are collected here
-// and returned with the reply so an AI action lands where a tap would.
+function unwrapArray(payload: any): any[] {
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload?.data)) return payload.data;
+  if (Array.isArray(payload?.data?.data)) return payload.data.data;
+  if (Array.isArray(payload?.results)) return payload.results;
+  if (Array.isArray(payload?.data?.results)) return payload.data.results;
+  return [];
+}
+
+function formatMoney(n: unknown): string {
+  const num = Number(n ?? 0);
+  if (!Number.isFinite(num)) return 'KSh 0';
+  return `KSh ${Math.round(num).toLocaleString('en-KE')}`;
+}
+
+function formatDistance(km: unknown): string {
+  const n = Number(km);
+  if (!Number.isFinite(n)) return '';
+  return n < 1 ? `${Math.round(n * 1000)} m` : `${n.toFixed(1)} km`;
+}
+
+function extractQuantity(text: string): number {
+  const m = text.match(/\b(\d{1,3})\s*(?:x|kg|kgs|bunch|bunches|piece|pieces|pack|packs|litre|litres|tray|trays|of)?\b/i);
+  if (!m) return 1;
+  const val = parseInt(m[1], 10);
+  return Number.isFinite(val) && val > 0 && val <= 100 ? val : 1;
+}
+
+function extractPhone(text: string): string | null {
+  const m = text.match(/\b(254[17]\d{8}|0[17]\d{8})\b/);
+  return m ? m[1] : null;
+}
+
+function extractCleanProductTerm(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\b(add|put|reserve|order|buy|book|get|find|search|show|me|my|to|in|into|the|a|an|some|please|for|from|cart|basket|kikapuni|weka|nataka|niletee|check|price|of|how|much|is|are|cost|kg|kgs|bunch|bunches|piece|pieces|tray|trays|litre|litres|pack|packs|units?|x)\b/g, ' ')
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function matchProductInList(products: any[], text: string): any | null {
+  const lower = text.toLowerCase();
+  const term = extractCleanProductTerm(text);
+
+  // Direct substring match on name / swahili name
+  const direct = products.find((p) => {
+    const name = String(p.name || '').toLowerCase();
+    const sw = String(p.name_sw || '').toLowerCase();
+    return (name && lower.includes(name)) || (sw && sw.length >= 3 && lower.includes(sw));
+  });
+  if (direct) return direct;
+
+  // Token overlap match (including common Kenyan aliases)
+  const aliases: Record<string, string[]> = {
+    kale: ['sukuma', 'sukuma wiki'],
+    sukuma: ['kale', 'sukuma wiki'],
+    nyanya: ['tomato', 'tomatoes'],
+    tomato: ['nyanya', 'tomatoes'],
+    tomatoes: ['nyanya', 'tomato'],
+    vitunguu: ['onion', 'onions'],
+    onion: ['vitunguu', 'onions'],
+    dhania: ['coriander'],
+    coriander: ['dhania'],
+    parachichi: ['avocado', 'avocados'],
+    avocado: ['parachichi', 'avocados'],
+    maembe: ['mango', 'mangoes'],
+    mango: ['maembe', 'mangoes'],
+    ndizi: ['banana', 'bananas'],
+    banana: ['ndizi', 'bananas'],
+    unga: ['maize flour', 'flour'],
+    flour: ['maize flour', 'unga'],
+    ndengu: ['green grams'],
+    mchele: ['rice', 'pishori'],
+    rice: ['mchele', 'pishori'],
+    maziwa: ['milk'],
+    milk: ['maziwa'],
+    mayai: ['eggs', 'egg'],
+    eggs: ['mayai', 'egg'],
+    egg: ['mayai', 'eggs'],
+  };
+
+  const words = term.split(' ').filter((w) => w.length >= 3);
+  const expanded = new Set<string>(words);
+  for (const w of words) {
+    for (const a of aliases[w] ?? []) expanded.add(a);
+  }
+
+  let best: any = null;
+  let bestScore = 0;
+  for (const p of products) {
+    const hay = `${p.name || ''} ${p.name_sw || ''} ${p.category?.name || ''}`.toLowerCase();
+    let score = 0;
+    for (const kw of expanded) {
+      if (hay.includes(kw)) score += kw.length;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  return bestScore > 0 ? best : null;
+}
+
+function loginReminder(reason: string, redirect = '/login'): AgentReply {
+  return {
+    response: `Please **log in first** to ${reason}. Once signed in, come right back and I'll finish it for you.`,
+    actions: [{ type: 'login_required', reason, redirect }],
+    suggestions: ['Browse markets', 'Traders within 5 km', 'Delivery fees'],
+    mode: 'direct',
+  };
+}
+
+// ── Replay tool side effects in the browser (LLM mode) ────────────────────────
 type ToolStepLike = {
   toolResults?: Array<{ toolName?: string; output?: Record<string, unknown> | null }>;
 };
@@ -38,8 +183,16 @@ function collectActions(steps: unknown): ChatAction[] {
   for (const step of (steps as ToolStepLike[] | undefined) ?? []) {
     for (const result of step?.toolResults ?? []) {
       const output = result?.output;
-      // Failed tools answer with { error }, which the model has already seen.
-      if (!output || output.error || output.success !== true) continue;
+      if (!output) continue;
+      if (output.requires_login) {
+        actions.push({
+          type: 'login_required',
+          reason: String(output.reason || 'continue this action'),
+          redirect: '/login',
+        });
+        continue;
+      }
+      if (output.error || output.success !== true) continue;
 
       switch (result.toolName) {
         case 'add_to_cart':
@@ -52,12 +205,27 @@ function collectActions(steps: unknown): ChatAction[] {
             });
           }
           break;
+        case 'checkout_cart':
+          actions.push({ type: 'cart_clear' });
+          actions.push({
+            type: 'reservation_created',
+            reservation_id: output.reservation_id as number | undefined,
+            reservation_code: output.reservation_code as string | undefined,
+            total_amount: output.total_amount as string | number | undefined,
+          });
+          if (output.payment_initiated === true) {
+            actions.push({
+              type: 'payment_initiated',
+              reservation_id: output.reservation_id as number | undefined,
+            });
+          }
+          break;
         case 'create_reservation':
           actions.push({
             type: 'reservation_created',
             reservation_id: output.reservation_id as number | undefined,
             reservation_code: output.reservation_code as string | undefined,
-            total_amount: output.total_amount as string | undefined,
+            total_amount: output.total_amount as string | number | undefined,
           });
           break;
         case 'trigger_mpesa_payment':
@@ -70,6 +238,16 @@ function collectActions(steps: unknown): ChatAction[] {
         case 'update_stock':
           actions.push({ type: 'products_changed' });
           break;
+        case 'suggest_product_description':
+          if (output.suggestion) {
+            actions.push({
+              type: 'suggestion',
+              field: 'description',
+              value: String(output.suggestion),
+              product_name: String(output.product_name || ''),
+            });
+          }
+          break;
       }
     }
   }
@@ -77,740 +255,1285 @@ function collectActions(steps: unknown): ChatAction[] {
   return actions;
 }
 
+// ── Direct Live-Data Agent (runs when no external LLM key is configured) ──────
+async function runDirectAgent(params: {
+  baseUrl: string;
+  messages: IncomingMessage[];
+  token: string | null;
+  role: string | null;
+  userLocation: { lat: number; lng: number } | null;
+  cartItems: IncomingCartItem[];
+}): Promise<AgentReply> {
+  const { baseUrl, messages, token, role, userLocation, cartItems } = params;
+  const lastMsg = messages[messages.length - 1]?.content?.trim() || '';
+  const prevAssistant = [...messages].reverse().find((m) => m.role === 'assistant')?.content || '';
+  const lower = lastMsg.toLowerCase();
+  const isGuest = !token;
+
+  // Resolve real user role & phone if token present (never trust client-supplied role alone)
+  let effectiveRole = role || 'resident';
+  let userPhone: string | null = null;
+  if (token) {
+    try {
+      const meRes = await apiFetch(baseUrl, '/profile', token);
+      if (meRes.ok) {
+        const meJson = await meRes.json().catch(() => null);
+        const meUser = meJson?.data ?? meJson;
+        if (meUser?.role) effectiveRole = String(meUser.role);
+        if (meUser?.phone) {
+          userPhone = extractPhone(String(meUser.phone)) || String(meUser.phone).trim();
+        }
+      }
+    } catch {
+      // keep provided role fallback
+    }
+  }
+
+  const lat = userLocation?.lat ?? DEFAULT_LAT;
+  const lng = userLocation?.lng ?? DEFAULT_LNG;
+
+  const loadProducts = async (): Promise<any[]> => {
+    const res = await apiFetch(baseUrl, '/products/public', null).catch(() => null);
+    if (res && res.ok) {
+      const data = await res.json().catch(() => null);
+      const list = unwrapArray(data);
+      if (list.length > 0) return list;
+    }
+    const res2 = await apiFetch(baseUrl, '/search?q=', null).catch(() => null);
+    if (res2 && res2.ok) {
+      const data2 = await res2.json().catch(() => null);
+      return unwrapArray(data2?.data?.products ?? data2?.products ?? data2?.data?.results ?? data2);
+    }
+    return [];
+  };
+
+  // ── 1. M-Pesa phone reply / Payment trigger ───────────────────────────────
+  const phoneInMsg = extractPhone(lastMsg);
+  const wantsPayment = /\b(pay|m-?pesa|mpesa|stk|lipa|checkout|complete payment)\b/i.test(lower);
+  const isCheckoutIntent = /(checkout|check out|place order|pay.*cart|buy.*cart)/i.test(lower);
+  const prevAskedForPhone = /m-?pesa number|phone number.*payment|send the payment prompt/i.test(prevAssistant);
+
+  if (phoneInMsg && !isCheckoutIntent && (prevAskedForPhone || wantsPayment || lastMsg.replace(/\D/g, '').length >= 9)) {
+    if (isGuest) return loginReminder('complete your M-Pesa payment');
+    const rRes = await apiFetch(baseUrl, '/reservations?status=pending', token);
+    const pending = rRes.ok ? unwrapArray(await rRes.json().catch(() => null)) : [];
+    const target = pending[0];
+    if (!target) {
+      return {
+        response: 'You have no pending reservation awaiting payment right now. Pick an item to reserve or check out your cart first!',
+        actions: [{ type: 'navigate', path: '/reservations', label: 'My Reservations' }],
+        suggestions: ['Find sukuma wiki', 'Reserve 2 kg tomatoes', 'View my cart'],
+        mode: 'direct',
+      };
+    }
+    const stkRes = await apiFetch(baseUrl, '/payments/mpesa/stkpush', token, {
+      method: 'POST',
+      body: JSON.stringify({
+        phone_number: phoneInMsg,
+        type: 'reservation',
+        target_ids: [target.id],
+      }),
+    });
+    const stkJson = await stkRes.json().catch(() => null);
+    if (!stkRes.ok) {
+      return {
+        response: `Could not start M-Pesa payment: ${stkJson?.message || 'Please check the phone number and try again.'}`,
+        actions: [],
+        suggestions: ['My reservations', 'Try again'],
+        mode: 'direct',
+      };
+    }
+    return {
+      response: [
+        `### M-Pesa Payment Prompt Sent`,
+        `- **Order:** ${target.reservation_code} (${target.product?.name || 'Item'})`,
+        `- **Amount:** ${formatMoney(target.total_amount)}`,
+        `- **Phone:** ${phoneInMsg}`,
+        ``,
+        `Check your phone and enter your M-Pesa PIN to complete the payment.`,
+        `*(Note: In preview mode, M-Pesa STK Push is simulated and marks the order as paid automatically.)*`,
+      ].join('\n'),
+      actions: [
+        { type: 'payment_initiated', reservation_id: target.id },
+        { type: 'navigate', path: '/reservations', label: 'View Order' },
+      ],
+      suggestions: ['Track my orders', 'Traders within 5 km', 'Trending items'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 2. Generate Item Description (Trader / Any User) ──────────────────────
+  if (/(description|describe|write.*copy|product bio|ai magic|listing text)/i.test(lower)) {
+    const rawName = lastMsg
+      .replace(/.*?(description|describe|copy|bio|text)\s*(for|of|about)?\s*/i, '')
+      .replace(/[?.!"']/g, '')
+      .trim();
+    const productName = rawName.length >= 2 ? rawName : 'Fresh Farm Tomatoes';
+    const sugRes = await apiFetch(
+      baseUrl,
+      `/ai/suggest-description?name=${encodeURIComponent(productName)}`,
+      token
+    );
+    const sugJson = sugRes.ok ? await sugRes.json().catch(() => null) : null;
+    const suggestion = sugJson?.data?.suggestion || sugJson?.suggestion;
+    if (!suggestion) {
+      return {
+        response: 'Please tell me the product name (for example: "Write a description for fresh ripe mangoes") and I will draft one for you.',
+        actions: [],
+        suggestions: ['Write a description for ripe mangoes', 'Write a description for kienyeji eggs'],
+        mode: 'direct',
+      };
+    }
+    return {
+      response: [
+        `### Suggested Description for **${productName}**`,
+        suggestion,
+        ``,
+        `You can copy this straight into your product listing or click **Add Product** to post it.`,
+      ].join('\n'),
+      actions: [
+        { type: 'suggestion', field: 'description', value: suggestion, product_name: productName },
+        ...(effectiveRole === 'trader'
+          ? [{ type: 'navigate' as const, path: '/trader/products/add', label: 'Add Product' }]
+          : []),
+      ],
+      suggestions: effectiveRole === 'trader'
+        ? ['Analyze my stock', 'My sales analytics', 'Describe Grade 1 maize flour']
+        : ['Describe Hass avocados', 'Find ripe mangoes'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 3. Delivery Fees & Quotes (DB-backed bands — zero hardcoded fees) ─────
+  if (/(delivery fee|delivery cost|how much.*deliver|niletee|sasa|drop.?point|shipping)/i.test(lower)) {
+    const bandsRes = await apiFetch(baseUrl, '/delivery/bands', null);
+    const bandsJson = bandsRes.ok ? await bandsRes.json().catch(() => null) : null;
+    const bands: any[] = bandsJson?.data?.bands ?? [];
+    const maxKm = bandsJson?.data?.max_delivery_distance_km ?? 5;
+
+    const lines = [
+      `### Current Delivery Fees (per market basket)`,
+      ...bands.map(
+        (b) => `- **${b.min_km}–${b.max_km} km:** Drop Point ${formatMoney(b.drop_point_fee)} · Niletee na Rider ${formatMoney(b.na_rider_fee)} · Niletee Sasa ${formatMoney(b.sasa_fee)}`
+      ),
+      `- **Pickup from stall:** Free`,
+      `- **Beyond ${maxKm} km:** Pickup only`,
+    ];
+
+    if (cartItems.length > 0 && userLocation) {
+      const qRes = await apiFetch(baseUrl, '/delivery/quote', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          delivery_mode: /sasa/i.test(lower) ? 'sasa' : /drop/i.test(lower) ? 'drop_point' : 'na_rider',
+          delivery_latitude: userLocation.lat,
+          delivery_longitude: userLocation.lng,
+          items: cartItems.map((i) => ({ product_id: i.id, quantity: Math.max(1, Number(i.quantity ?? i.cartQuantity ?? 1)) })),
+        }),
+      });
+      if (qRes.ok) {
+        const q = (await qRes.json().catch(() => null))?.data;
+        if (q) {
+          lines.push('');
+          lines.push(`**Live quote for your cart:** Goods ${formatMoney(q.goods_total)} + Delivery ${formatMoney(q.delivery_fee)} = **${formatMoney(q.grand_total)}**`);
+          if (q.high_fee_warning && q.high_fee_message) lines.push(`> ${q.high_fee_message}`);
+        }
+      }
+    }
+
+    return {
+      response: lines.join('\n'),
+      actions: cartItems.length > 0 ? [{ type: 'open_cart', label: 'Open Cart & Checkout' }] : [],
+      suggestions: ['View my cart', 'Traders within 5 km', 'Checkout my cart'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 4. Checkout Cart / View Cart ──────────────────────────────────────────
+  if (/(checkout|check out|place order|pay.*cart|buy.*cart)/i.test(lower)) {
+    if (isGuest) return loginReminder('check out your cart');
+    if (!cartItems.length) {
+      return {
+        response: 'Your cart is empty right now. Add some items first, or ask me to reserve a product directly.',
+        actions: [],
+        suggestions: ['Add 2 tomatoes to cart', 'Reserve sukuma wiki'],
+        mode: 'direct',
+      };
+    }
+    const normalizedItems = cartItems.map((i) => ({
+      product_id: i.id,
+      quantity: Math.max(1, Number(i.quantity ?? i.cartQuantity ?? 1)),
+    }));
+    const bulkRes = await apiFetch(baseUrl, '/reservations/bulk', token, {
+      method: 'POST',
+      body: JSON.stringify({
+        items: normalizedItems,
+        delivery_option: false,
+        delivery_mode: 'pickup',
+      }),
+    });
+    const bulkJson = await bulkRes.json().catch(() => null);
+    if (!bulkRes.ok) {
+      return {
+        response: `Checkout could not finish: ${bulkJson?.message || 'Please open your cart to review delivery options.'}`,
+        actions: [{ type: 'open_cart', label: 'Open Cart' }],
+        suggestions: ['View my cart', 'Delivery fees'],
+        mode: 'direct',
+      };
+    }
+    const created = unwrapArray(bulkJson);
+    const createdIds = created.map((r) => Number(r.id)).filter((id) => Number.isFinite(id) && id > 0);
+    const total = created.reduce((s, r) => s + Number(r.total_amount || 0), 0);
+    const stkPhone = phoneInMsg || userPhone;
+
+    const baseActions: ChatAction[] = [
+      { type: 'cart_clear' },
+      {
+        type: 'reservation_created',
+        reservation_id: created[0]?.id,
+        reservation_code: created[0]?.reservation_code,
+        total_amount: total,
+      },
+    ];
+
+    if (stkPhone && createdIds.length > 0) {
+      const stkRes = await apiFetch(baseUrl, '/payments/mpesa/stkpush', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          phone_number: stkPhone,
+          type: 'reservation',
+          target_ids: createdIds,
+        }),
+      });
+      const stkJson = await stkRes.json().catch(() => null);
+
+      if (stkRes.ok) {
+        return {
+          response: [
+            `### Order Placed & M-Pesa STK Push Sent`,
+            ...created.map((r) => `- **${r.reservation_code}** — ${r.product?.name || 'Item'} ×${r.quantity} · ${formatMoney(r.total_amount)}`),
+            ``,
+            `- **Total:** ${formatMoney(total)} (Stall Pickup — Free)`,
+            `- **M-Pesa Prompt Sent To:** ${stkPhone}`,
+            ``,
+            `Please check your phone and **enter your M-Pesa PIN now** to complete your order.`,
+            `*(Note: In preview mode, M-Pesa STK Push is simulated and marks the order as paid automatically.)*`,
+          ].join('\n'),
+          actions: [
+            ...baseActions,
+            { type: 'payment_initiated', reservation_id: created[0]?.id },
+            { type: 'navigate', path: '/reservations', label: 'My Reservations' },
+          ],
+          suggestions: ['Track my orders', 'Traders within 5 km', 'Trending items'],
+          mode: 'direct',
+        };
+      }
+
+      return {
+        response: [
+          `### Cart Checked Out (${created.length} order${created.length !== 1 ? 's' : ''})`,
+          ...created.map((r) => `- **${r.reservation_code}** — ${r.product?.name || 'Item'} ×${r.quantity} · ${formatMoney(r.total_amount)}`),
+          ``,
+          `**Total:** ${formatMoney(total)} (Stall Pickup — Free).`,
+          `Your order is saved, but we could not send the M-Pesa prompt automatically: ${stkJson?.message || 'Please reply with your M-Pesa phone number to try again.'}`,
+        ].join('\n'),
+        actions: [
+          ...baseActions,
+          { type: 'navigate', path: '/reservations', label: 'My Reservations' },
+        ],
+        suggestions: ['Pay with 0712345678', 'Track my orders'],
+        mode: 'direct',
+      };
+    }
+
+    return {
+      response: [
+        `### Cart Checked Out (${created.length} order${created.length !== 1 ? 's' : ''})`,
+        ...created.map((r) => `- **${r.reservation_code}** — ${r.product?.name || 'Item'} ×${r.quantity} · ${formatMoney(r.total_amount)}`),
+        ``,
+        `**Total:** ${formatMoney(total)} (Stall Pickup — Free).`,
+        `I couldn't find an M-Pesa phone number on your profile. Reply with your M-Pesa number so I can send the STK Push right away.`,
+      ].join('\n'),
+      actions: [
+        ...baseActions,
+        { type: 'navigate', path: '/reservations', label: 'My Reservations' },
+      ],
+      suggestions: ['Pay with 0712345678', 'Track my orders'],
+      mode: 'direct',
+    };
+  }
+
+  if (/(view|show|what.*in).*cart|my basket|my cart/i.test(lower)) {
+    if (!cartItems.length) {
+      return {
+        response: 'Your shopping cart is currently empty. Tell me an item to add (e.g. **"Add 2 kg tomatoes to my cart"**).',
+        actions: [],
+        suggestions: ['Find sukuma wiki', 'Add 2 tomatoes to cart', 'Trending items'],
+        mode: 'direct',
+      };
+    }
+    const getQty = (it: any) => Math.max(1, Number(it.quantity ?? it.cartQuantity ?? 1));
+    const total = cartItems.reduce((s, it) => s + Number(it.active_price ?? it.price ?? 0) * getQty(it), 0);
+    const totalItems = cartItems.reduce((s, it) => s + getQty(it), 0);
+    return {
+      response: [
+        `### Your Shopping Cart (${totalItems} item${totalItems !== 1 ? 's' : ''})`,
+        ...cartItems.map(
+          (i) => `- **${i.name || `Item #${i.id}`}** ×${getQty(i)} — ${formatMoney(Number(i.active_price ?? i.price ?? 0) * getQty(i))}`
+        ),
+        ``,
+        `**Estimated goods total:** ${formatMoney(total)} (before any delivery fee).`,
+      ].join('\n'),
+      actions: [{ type: 'open_cart', label: 'Open Cart & Checkout' }],
+      suggestions: ['Checkout my cart', 'Delivery fees', 'Find more items'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 5. Add to Cart / Create Reservation ───────────────────────────────────
+  const wantsAddToCart = /\b(add to cart|add .* cart|add to basket|weka kikapuni|put .* cart)\b/i.test(lower);
+  const wantsReserve = /\b(reserve|book|order|buy|nataka|nipatie|weka)\b/i.test(lower) && !wantsAddToCart;
+
+  if (wantsAddToCart || wantsReserve) {
+    if (isGuest) {
+      return loginReminder(wantsAddToCart ? 'add items to your cart' : 'make a reservation');
+    }
+    const products = await loadProducts();
+    const matched = matchProductInList(products, lastMsg);
+    if (!matched) {
+      return {
+        response: 'I could not match that product in the marketplace. Which item would you like? For example: **Sukuma Wiki**, **Ripe Tomatoes**, **Hass Avocados**, or **Pishori Rice**.',
+        actions: [],
+        suggestions: ['Reserve 2 ripe tomatoes', 'Add 3 Hass avocados to cart', 'Trending items'],
+        mode: 'direct',
+      };
+    }
+    const qty = extractQuantity(lastMsg);
+
+    if (wantsAddToCart) {
+      const pubRes = await apiFetch(baseUrl, `/products/${matched.id}/public`, token);
+      const fullProd = (pubRes.ok ? (await pubRes.json().catch(() => null))?.data : null) ?? matched;
+      return {
+        response: `Added **${fullProd.name} ×${qty}** (${formatMoney(Number(fullProd.active_price ?? fullProd.price) * qty)}) to your cart. Ready to check out or keep browsing?`,
+        actions: [
+          { type: 'cart_add', product: fullProd as Product, quantity: qty },
+          { type: 'open_cart', label: 'Open Cart' },
+        ],
+        suggestions: ['Checkout my cart', 'Delivery fees', 'Find more products'],
+        mode: 'direct',
+      };
+    }
+
+    const resCreate = await apiFetch(baseUrl, '/reservations', token, {
+      method: 'POST',
+      body: JSON.stringify({ product_id: matched.id, quantity: qty, notes: 'Reserved via Soko AI' }),
+    });
+    const resJson = await resCreate.json().catch(() => null);
+    if (!resCreate.ok) {
+      return {
+        response: `Could not create reservation: ${resJson?.message || 'Please try again.'}`,
+        actions: [],
+        suggestions: ['My reservations', 'Find sukuma wiki'],
+        mode: 'direct',
+      };
+    }
+    const created = resJson?.data ?? resJson;
+    return {
+      response: [
+        `### Reservation Created`,
+        `- **Code:** ${created.reservation_code}`,
+        `- **Item:** ${created.product?.name || matched.name} ×${qty}`,
+        `- **Total:** ${formatMoney(created.total_amount)}`,
+        ``,
+        `What M-Pesa number should I send the payment prompt to?`,
+      ].join('\n'),
+      actions: [
+        {
+          type: 'reservation_created',
+          reservation_id: created.id,
+          reservation_code: created.reservation_code,
+          total_amount: created.total_amount,
+        },
+      ],
+      suggestions: ['Pay with 0712345678', 'Track my orders'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 6. Trigger payment for pending reservation ────────────────────────────
+  if (wantsPayment) {
+    if (isGuest) return loginReminder('pay for your reservation via M-Pesa');
+    const rRes = await apiFetch(baseUrl, '/reservations?status=pending', token);
+    const pending = rRes.ok ? unwrapArray(await rRes.json().catch(() => null)) : [];
+    if (!pending.length) {
+      return {
+        response: 'You have no pending reservations awaiting payment right now. Reserve an item or check out your cart first.',
+        actions: [{ type: 'navigate', path: '/reservations', label: 'My Reservations' }],
+        suggestions: ['Reserve 2 ripe tomatoes', 'View my cart'],
+        mode: 'direct',
+      };
+    }
+    const first = pending[0];
+    return {
+      response: `You have pending order **${first.reservation_code}** (${first.product?.name || 'Item'}, **${formatMoney(first.total_amount)}**). What M-Pesa number should I send the payment prompt to?`,
+      actions: [],
+      suggestions: ['0712345678', 'Track my orders'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 7. Track Reservations / My Orders ─────────────────────────────────────
+  if (/(my order|my reservation|track|pending order|order status)/i.test(lower)) {
+    if (isGuest) return loginReminder('view and track your reservations');
+    const rRes = await apiFetch(baseUrl, '/reservations', token);
+    const list = rRes.ok ? unwrapArray(await rRes.json().catch(() => null)) : [];
+    if (!list.length) {
+      return {
+        response: 'You do not have any reservations yet. Ask me to find products or reserve an item!',
+        actions: [],
+        suggestions: ['Find sukuma wiki', 'Traders within 5 km'],
+        mode: 'direct',
+      };
+    }
+    return {
+      response: [
+        `### Your Recent Reservations (${list.length})`,
+        ...list.slice(0, 6).map(
+          (r) => `- **${r.reservation_code}** · ${r.product?.name || 'Item'} ×${r.quantity} · ${formatMoney(r.total_amount)} — **${String(r.status || '').toUpperCase()}**`
+        ),
+      ].join('\n'),
+      actions: [{ type: 'navigate', path: '/reservations', label: 'Open Reservations' }],
+      suggestions: list.some((r) => r.status === 'pending')
+        ? ['Pay my pending order', 'Delivery fees']
+        : ['Traders within 5 km', 'Trending items'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 8. Update Stock (Trader) ──────────────────────────────────────────────
+  const stockUpdateMatch = lower.match(/(?:update|set|restock)\s+stock\s+(?:for\s+)?([a-z\s]+?)\s+(?:to|=)\s*(\d+)/i);
+  if (stockUpdateMatch) {
+    if (isGuest) return loginReminder('update product stock');
+    if (effectiveRole !== 'trader' && effectiveRole !== 'admin') {
+      return {
+        response: 'Only registered traders can update product stock levels.',
+        actions: [],
+        suggestions: ['Find sukuma wiki', 'My reservations'],
+        mode: 'direct',
+      };
+    }
+    const products = await loadProducts();
+    const matched = matchProductInList(products, stockUpdateMatch[1]);
+    const newQty = Math.max(0, parseInt(stockUpdateMatch[2], 10));
+    if (!matched) {
+      return {
+        response: `I could not find a product matching "${stockUpdateMatch[1].trim()}" in your inventory.`,
+        actions: [],
+        suggestions: ['Analyze my stock', 'My sales analytics'],
+        mode: 'direct',
+      };
+    }
+    const uRes = await apiFetch(baseUrl, `/products/${matched.id}`, token, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: matched.name,
+        category_id: matched.category_id,
+        price: matched.price,
+        unit: matched.unit,
+        stock_quantity: newQty,
+      }),
+    });
+    if (!uRes.ok) {
+      return {
+        response: 'Could not update stock right now. Please try from the Products page.',
+        actions: [{ type: 'navigate', path: '/trader/products', label: 'Manage Products' }],
+        mode: 'direct',
+      };
+    }
+    return {
+      response: `Updated **${matched.name}** stock to **${newQty} ${matched.unit || 'units'}**.`,
+      actions: [
+        { type: 'products_changed' },
+        { type: 'navigate', path: '/trader/products', label: 'View Products' },
+      ],
+      suggestions: ['Analyze my stock', 'My sales analytics'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 9. Trader Stock & Inventory Analysis ──────────────────────────────────
+  if (/(stock|inventory|low stock|out of stock)/i.test(lower)) {
+    if (isGuest) return loginReminder('analyze your stall inventory');
+    if (effectiveRole === 'trader' || effectiveRole === 'admin') {
+      const pRes = await apiFetch(baseUrl, '/products', token);
+      const products = pRes.ok ? unwrapArray(await pRes.json().catch(() => null)) : [];
+      const out = products.filter((p) => p.stock_status === 'out_of_stock' || Number(p.stock_quantity) === 0);
+      const low = products.filter((p) => p.stock_status === 'low' || (Number(p.stock_quantity) > 0 && Number(p.stock_quantity) <= 5));
+      return {
+        response: [
+          `### Inventory Health (${products.length} items)`,
+          `- **In stock:** ${products.length - out.length - low.length}`,
+          `- **Low stock (≤5):** ${low.length}${low.length ? ` — ${low.map((p) => `${p.name} (${p.stock_quantity})`).join(', ')}` : ''}`,
+          `- **Out of stock:** ${out.length}${out.length ? ` — ${out.map((p) => p.name).join(', ')}` : ''}`,
+        ].join('\n'),
+        actions: [{ type: 'navigate', path: effectiveRole === 'trader' ? '/trader/products' : '/admin/markets', label: 'Manage Inventory' }],
+        suggestions: ['My sales analytics', 'Write a description for tomatoes', 'Trending items'],
+        mode: 'direct',
+      };
+    }
+  }
+
+  // ── 10. Rider / Delivery Assistant ────────────────────────────────────────
+  if (/(delivery job|job board|my earning|rider earning|my deliver)/i.test(lower)) {
+    if (isGuest) return loginReminder('view delivery jobs and rider earnings');
+    if (effectiveRole !== 'delivery' && effectiveRole !== 'admin') {
+      return {
+        response: 'Delivery job boards and rider earnings are for approved delivery riders. You can still check **delivery fees** anytime!',
+        actions: [],
+        suggestions: ['Delivery fees', 'Traders within 5 km'],
+        mode: 'direct',
+      };
+    }
+    const [jobsRes, walletRes] = await Promise.all([
+      apiFetch(baseUrl, '/delivery/orders', token),
+      apiFetch(baseUrl, '/delivery/wallet', token),
+    ]);
+    const jobs = jobsRes.ok ? unwrapArray(await jobsRes.json().catch(() => null)) : [];
+    const wallet = walletRes.ok ? (await walletRes.json().catch(() => null))?.data : null;
+    return {
+      response: [
+        `### Rider Snapshot`,
+        `- **Ready jobs on board:** ${jobs.length}`,
+        ...(jobs.slice(0, 4).map((j: any) => `  - ${j.delivery_mtaa || 'Local area'} · ${j.delivery_mode} · Fee **${formatMoney(j.delivery_fee)}**`)),
+        `- **Earnings balance:** ${formatMoney(wallet?.balance ?? 0)} *(100% of delivery fee credited in demo)*`,
+      ].join('\n'),
+      actions: [{ type: 'navigate', path: '/delivery/dashboard', label: 'Open Rider Board' }],
+      suggestions: ['Delivery fees', 'Markets overview'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 11. Admin Operations (Defaulters / Complaints) ────────────────────────
+  if (/(defaulter|delinquent|unpaid fee|fee owe)/i.test(lower)) {
+    if (isGuest) return loginReminder('view market fee defaulters');
+    if (effectiveRole !== 'admin') {
+      return {
+        response: 'Market fee defaulter records are restricted to **county admins**.',
+        actions: [],
+        suggestions: ['My sales analytics', 'Delivery fees'],
+        mode: 'direct',
+      };
+    }
+    const dRes = await apiFetch(baseUrl, '/admin/fees/delinquents', token);
+    const list = dRes.ok ? unwrapArray(await dRes.json().catch(() => null)) : [];
+    return {
+      response: list.length
+        ? [
+            `### Delinquent Market Fees (${list.length})`,
+            ...list.slice(0, 8).map((d: any) => `- **${d.business_name || d.trader?.business_name || 'Trader'}** — ${formatMoney(d.debt ?? d.amount ?? d.balance ?? 0)} (${d.unpaid_count ? `${d.unpaid_count} unpaid` : (d.period || 'Unpaid')})`),
+          ].join('\n')
+        : 'Great news — there are no delinquent market fee records right now.',
+      actions: [{ type: 'navigate', path: '/admin/fees', label: 'View Market Fees' }],
+      suggestions: ['Market health analytics', 'Open complaints'],
+      mode: 'direct',
+    };
+  }
+
+  if (/(complaint|dispute|issue)/i.test(lower)) {
+    if (isGuest) return loginReminder('view or submit complaints');
+    const cRes = await apiFetch(baseUrl, '/complaints?status=open', token);
+    const list = cRes.ok ? unwrapArray(await cRes.json().catch(() => null)) : [];
+    return {
+      response: list.length
+        ? [
+            `### Open Complaints (${list.length})`,
+            ...list.slice(0, 5).map((c: any) => `- **${c.subject}** (${c.category}) — ${c.description}`),
+          ].join('\n')
+        : 'There are no open complaints right now.',
+      actions: [{ type: 'navigate', path: effectiveRole === 'admin' ? '/admin/complaints' : '/complaints', label: 'View Complaints' }],
+      suggestions: effectiveRole === 'admin' ? ['Market health analytics', 'Fee defaulters'] : ['My reservations'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 12. Analytics (Role-Adaptive: Admin, Trader, Resident, Guest) ─────────
+  if (/(analytic|stats|revenue|sales|insight|report|performance|health|summary|earnings)/i.test(lower)) {
+    if (isGuest) {
+      return {
+        response: [
+          `Here is the **public marketplace overview**. Log in for personal, trader, or admin revenue analytics!`,
+          ``,
+          `Tap **Log In** below to unlock your full dashboard insights.`,
+        ].join('\n'),
+        actions: [{ type: 'login_required', reason: 'view personalized sales and revenue analytics', redirect: '/login' }],
+        suggestions: ['Trending items', 'Browse markets', 'Traders within 5 km'],
+        mode: 'direct',
+      };
+    }
+
+    if (effectiveRole === 'admin') {
+      const [statsRes, trendsRes] = await Promise.all([
+        apiFetch(baseUrl, '/admin/stats', token),
+        apiFetch(baseUrl, '/admin/analytics', token),
+      ]);
+      const st = statsRes.ok ? (await statsRes.json().catch(() => null))?.data : null;
+      const an = trendsRes.ok ? (await trendsRes.json().catch(() => null))?.data : null;
+      return {
+        response: [
+          `### Admin Market Health & Analytics`,
+          `- **Markets:** ${st?.total_markets ?? 0} active · **Stalls:** ${st?.occupied_stalls ?? 0}/${st?.total_stalls ?? 0} occupied (${st?.occupancy_rate ?? 0}%)`,
+          `- **Traders:** ${st?.total_traders ?? 0} registered (${st?.verified_traders ?? 0} verified, ${st?.pending_traders ?? 0} pending)`,
+          `- **Total Revenue:** ${formatMoney(st?.total_revenue ?? 0)} · **Growth:** ${an?.growth ?? 0}%`,
+          `- **Monthly Fees Collected:** ${formatMoney(st?.monthly_fees_collected ?? 0)}`,
+          `- **Open Complaints:** ${st?.open_complaints ?? 0}`,
+        ].join('\n'),
+        actions: [
+          { type: 'navigate', path: '/admin/dashboard', label: 'Admin Dashboard' },
+          { type: 'navigate', path: '/admin/delivery-settings', label: 'Delivery Settings' },
+        ],
+        suggestions: ['Fee defaulters', 'Open complaints', 'Delivery fees'],
+        mode: 'direct',
+      };
+    }
+
+    if (effectiveRole === 'trader') {
+      const [statsRes, trendsRes] = await Promise.all([
+        apiFetch(baseUrl, '/trader/stats', token),
+        apiFetch(baseUrl, '/trader/analytics/trends', token),
+      ]);
+      const st = statsRes.ok ? (await statsRes.json().catch(() => null))?.data : null;
+      const tr = trendsRes.ok ? (await trendsRes.json().catch(() => null))?.data?.summary : null;
+      return {
+        response: [
+          `### Your Trader Analytics`,
+          `- **Total Revenue:** ${formatMoney(st?.total_revenue ?? 0)} (${st?.growth || '+0%'})`,
+          `- **Pending Reservations:** ${st?.pending_reservations ?? 0} · **Completed:** ${st?.completed_reservations ?? 0}`,
+          `- **Inventory Alerts:** ${st?.low_stock_items ?? 0} low stock · ${st?.out_of_stock_items ?? 0} out of stock`,
+          `- **Profile Views:** ${st?.profile_views ?? 0}`,
+          ...(tr ? [`- **7-Day Peak:** ${formatMoney(tr.peak_revenue)} · **Daily Avg:** ${formatMoney(tr.average_daily)}`] : []),
+        ].join('\n'),
+        actions: [{ type: 'navigate', path: '/trader/analytics', label: 'Open Analytics' }],
+        suggestions: ['Analyze my stock', 'Write a description for mangoes', 'Trending items'],
+        mode: 'direct',
+      };
+    }
+
+    // Resident spending summary
+    const rRes = await apiFetch(baseUrl, '/reservations', token);
+    const list = rRes.ok ? unwrapArray(await rRes.json().catch(() => null)) : [];
+    const totalSpent = list.filter((r) => ['paid', 'ready', 'completed'].includes(r.status)).reduce((s, r) => s + Number(r.total_amount || 0), 0);
+    return {
+      response: [
+        `### Your Shopping Analytics`,
+        `- **Total Orders:** ${list.length}`,
+        `- **Pending Payment:** ${list.filter((r) => r.status === 'pending').length}`,
+        `- **Completed / Active Spend:** ${formatMoney(totalSpent)}`,
+      ].join('\n'),
+      actions: [{ type: 'navigate', path: '/reservations', label: 'My Orders' }],
+      suggestions: ['Trending items', 'Traders within 5 km', 'Delivery fees'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 13. Trending Items ────────────────────────────────────────────────────
+  if (/(trend|popular|best.?sell|top product|hot item)/i.test(lower)) {
+    const trRes = await apiFetch(baseUrl, '/ai/trends', null);
+    const trData = trRes.ok ? (await trRes.json().catch(() => null))?.data : null;
+    const topProducts: any[] = trData?.top_products ?? [];
+    if (topProducts.length) {
+      return {
+        response: [
+          `### Trending Items on Soko Mtaa`,
+          ...topProducts.map((p, idx) => `${idx + 1}. **${p.name}** — ${formatMoney(p.price)}/${p.unit} (${p.total_reservations} orders)`),
+        ].join('\n'),
+        actions: [],
+        suggestions: [`Reserve 1 ${topProducts[0].name}`, `Add ${topProducts[0].name} to cart`, 'Traders within 5 km'],
+        mode: 'direct',
+      };
+    }
+  }
+
+  // ── 14. Community Notices ─────────────────────────────────────────────────
+  if (/(notice|announcement|news|alert|update|event)/i.test(lower)) {
+    const nRes = await apiFetch(baseUrl, '/notices', null);
+    const notices = nRes.ok ? unwrapArray(await nRes.json().catch(() => null)) : [];
+    return {
+      response: notices.length
+        ? [
+            `### Community Notice Board`,
+            ...notices.slice(0, 4).map((n) => `- **${n.title}** (${n.type}) — ${n.content}`),
+          ].join('\n')
+        : 'There are no active notices right now.',
+      actions: [],
+      suggestions: ['Browse markets', 'Traders within 5 km'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 15. Markets / Nearby Traders (5 km, active vs closed) ─────────────────
+  if (/(market|soko|near|5\s*km|5km|karibu|who is open|open trader|closed trader|trader|shop|stall|map|featured|best rated|top trader)/i.test(lower)) {
+    const radiusMatch = lower.match(/(\d{1,2})\s*km/);
+    const radius = radiusMatch ? Math.min(50, Math.max(1, Number(radiusMatch[1]))) : 5;
+    const res = await apiFetch(baseUrl, `/map/nearby?lat=${lat}&lng=${lng}&radius=${radius}`, null);
+    const data = res.ok ? (await res.json().catch(() => null))?.data : null;
+    const markets: any[] = data?.markets ?? [];
+    const traders: any[] = data?.traders ?? [];
+
+    const wantsMarketsOnly = /\bmarkets?\b|\bsoko\b/i.test(lower) && !/trader|near|open|closed|5\s*km/i.test(lower);
+    if (wantsMarketsOnly && markets.length) {
+      return {
+        response: [
+          `### Active Markets (${radius} km)`,
+          ...markets.map(
+            (m) => `- **${m.name}** (${m.location}) · ${m.occupied_stalls_count ?? m.active_stalls_count ?? 0} stalls occupied${m.distance_km !== undefined ? ` · ${formatDistance(m.distance_km)}` : ''}`
+          ),
+        ].join('\n'),
+        actions: [{ type: 'navigate', path: '/map', label: 'Open 5 km Map' }],
+        suggestions: ['Traders within 5 km', 'Trending items', 'Delivery fees'],
+        mode: 'direct',
+      };
+    }
+
+    const activeTraders = traders.filter((t) => Boolean(t.is_currently_open ?? t.is_open));
+    const closedTraders = traders.filter((t) => !Boolean(t.is_currently_open ?? t.is_open));
+    const locLabel = userLocation ? 'your location' : 'Nairobi CBD (enable GPS for exact distance)';
+
+    return {
+      response: [
+        `### Traders Within ${radius} km of ${locLabel}`,
+        `**${activeTraders.length} Active (Open)** · **${closedTraders.length} Inactive (Closed)**`,
+        ``,
+        ...traders.slice(0, 8).map((t) => {
+          const isOpen = Boolean(t.is_currently_open ?? t.is_open);
+          const type = t.stall_type === 'independent' ? 'Independent' : `${t.market?.name || 'Market'}`;
+          return `- **${t.business_name}** — ${isOpen ? 'Active · Open' : 'Inactive · Closed'} · ${type}${t.distance_km !== undefined ? ` · ${formatDistance(t.distance_km)}` : ''} · ★ ${t.average_rating ?? 'New'}`;
+        }),
+      ].join('\n'),
+      actions: [{ type: 'navigate', path: '/map', label: 'Open 5 km Map' }],
+      suggestions: ['Find sukuma wiki', 'Browse markets', 'Delivery fees'],
+      mode: 'direct',
+    };
+  }
+
+  // ── 16. Product Search (English + Swahili) ────────────────────────────────
+  const products = await loadProducts();
+  const qTerm = extractCleanProductTerm(lastMsg);
+  const directMatch = matchProductInList(products, lastMsg);
+  if (directMatch || (qTerm && qTerm.length >= 3)) {
+    const matched = products.filter((p) => {
+      if (!qTerm) return directMatch && p.id === directMatch.id;
+      const hay = `${p.name || ''} ${p.name_sw || ''} ${p.category?.name || ''} ${p.description || ''}`.toLowerCase();
+      return qTerm.split(' ').some((w) => w.length >= 3 && hay.includes(w));
+    });
+    const list = matched.length ? matched : (directMatch ? [directMatch] : []);
+    if (list.length) {
+      return {
+        response: [
+          `### Matching Products (${list.length})`,
+          ...list.slice(0, 6).map(
+            (p) => `- **${p.name}**${p.name_sw ? ` (${p.name_sw})` : ''} — **${formatMoney(p.active_price ?? p.price)}/${p.unit}** · ${p.stock_status} · *${p.trader?.business_name || 'Local Trader'}*`
+          ),
+          ``,
+          `Want me to add one to your cart or reserve it now?`,
+        ].join('\n'),
+        actions: [],
+        suggestions: [
+          `Add 1 ${list[0].name} to cart`,
+          `Reserve 1 ${list[0].name}`,
+          'Delivery fees',
+        ],
+        mode: 'direct',
+      };
+    }
+  }
+
+  // ── 17. Smart Role-Aware Welcome / Help ───────────────────────────────────
+  const roleLabel = isGuest
+    ? 'Guest'
+    : effectiveRole.charAt(0).toUpperCase() + effectiveRole.slice(1);
+  return {
+    response: [
+      `### Habari! I am **Soko AI** (${roleLabel})`,
+      `I can help you using **live marketplace data**:`,
+      `- Explore **markets** & **all traders within 5 km** (active vs closed)`,
+      `- Search products, check **delivery fees**, **add to cart**, **reserve**, and **check out with M-Pesa**`,
+      `- View **sales & stock analytics** and write **product descriptions** for traders`,
+      `- Monitor **admin market health**, **fee defaulters**, and **complaints**`,
+    ].join('\n'),
+    actions: [{ type: 'navigate', path: '/map', label: 'Explore 5 km Map' }],
+    suggestions: isGuest
+      ? ['Traders within 5 km', 'Trending items', 'Delivery fees', 'Reserve tomatoes']
+      : effectiveRole === 'trader'
+        ? ['My sales analytics', 'Analyze my stock', 'Write a description for fresh mangoes']
+        : effectiveRole === 'admin'
+          ? ['Market health analytics', 'Fee defaulters', 'Open complaints']
+          : effectiveRole === 'delivery'
+            ? ['Show delivery jobs', 'My rider earnings', 'Delivery fees']
+            : ['Traders within 5 km', 'Find sukuma wiki', 'Trending items', 'My reservations'],
+    mode: 'direct',
+  };
+}
+
+// ── Main POST Handler ─────────────────────────────────────────────────────────
 export async function POST(req: Request) {
   try {
-    const { messages, token, role, location: browserLocation } = await req.json();
+    const body = await req.json();
+    const messages: IncomingMessage[] = Array.isArray(body.messages) ? body.messages : [];
+    const token: string | null = body.token || null;
+    const role: string | null = body.role || null;
+    const browserLocation: { lat: number; lng: number } | null =
+      body.location?.lat && body.location?.lng
+        ? { lat: Number(body.location.lat), lng: Number(body.location.lng) }
+        : null;
+    const cartItems: IncomingCartItem[] = Array.isArray(body.cartItems) ? body.cartItems : [];
 
-    // ── Fetch AI config securely (server-to-server) ───────────────────────────
-    const apiUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || '';
+    const apiUrl = resolveApiBase(req);
     const internalSecret = process.env.INTERNAL_API_SECRET || '';
+    const externalConfigured = Boolean(
+      process.env.API_URL &&
+      internalSecret &&
+      !(process.env.NODE_ENV === 'production' && (process.env.API_URL.includes('127.0.0.1') || process.env.API_URL.includes('localhost')))
+    );
 
-    // Guard: gracefully handle preview environments where Laravel AI config is absent
-    if (!apiUrl || !internalSecret) {
-      return Response.json({
-        response: 'Soko AI chat requires an external backend and AI provider key (OpenAI or Groq) configured via API_URL and INTERNAL_API_SECRET. You can still browse markets, traders, products, and make preview reservations throughout Soko Mtaa.',
-        actions: [],
-      });
-    }
-    const isLocalhostInProd = process.env.NODE_ENV === 'production' &&
-      (apiUrl.includes('127.0.0.1') || apiUrl.includes('localhost'));
-    if (isLocalhostInProd) {
-      return Response.json({
-        response: 'Soko AI is currently running in offline preview mode without an external AI backend configured.',
-        actions: [],
-      });
-    }
-
-    let configRes: Response;
-    try {
-      configRes = await fetch(`${apiUrl}/internal/ai-config`, {
-        method: 'GET',
-        headers: { 'X-Internal-Secret': internalSecret, 'Accept': 'application/json' },
-        cache: 'no-store',
-      });
-    } catch (fetchErr) {
-      console.error('[chat] Failed to reach backend at', apiUrl, fetchErr);
-      return Response.json({
-        error: `Cannot reach the backend at ${apiUrl}. Ensure API_URL is correct and the server is running.`
-      }, { status: 500 });
-    }
-
-    if (!configRes.ok) {
-      const body = await configRes.text().catch(() => '');
-      console.error('[chat] AI config endpoint returned', configRes.status, body);
-      return Response.json({
-        error: `AI configuration unavailable (backend returned ${configRes.status}). Check INTERNAL_API_SECRET and backend health.`
-      }, { status: 500 });
-    }
-
-    const { data: aiConfig } = await configRes.json();
-
-    let model;
-    if (aiConfig.provider === 'openai') {
-      if (!aiConfig.openai_api_key) {
-        return Response.json({ error: 'OpenAI API key not configured in Admin → Settings → AI' }, { status: 500 });
-      }
-      const openai = createOpenAI({ apiKey: aiConfig.openai_api_key });
-      // Use .chat() to force /v1/chat/completions — the newer Responses API
-      // in @ai-sdk/openai v3 has a schema serialization issue (type: null).
-      const openaiModel = (!aiConfig.model || aiConfig.model.includes('llama') || aiConfig.model.includes('mixtral'))
-        ? 'gpt-4o-mini'
-        : aiConfig.model;
-      model = openai.chat(openaiModel);
-    } else {
-      if (!aiConfig.groq_api_key) {
-        return Response.json({ error: 'Groq API key not configured. Go to Admin → Settings → AI to add it.' }, { status: 500 });
-      }
-      const groq = createGroq({ apiKey: aiConfig.groq_api_key });
-      const groqModel = (!aiConfig.model || aiConfig.model.includes('gpt'))
-        ? 'llama-3.3-70b-versatile'
-        : aiConfig.model;
-      model = groq(groqModel);
-    }
-
-    // Resolve user location — browser GPS takes priority over saved profile coords
-    let userLocation: { lat: number; lng: number } | null = null;
-
-    // 1. Use browser-provided GPS coords if available (most accurate)
-    if (browserLocation?.lat && browserLocation?.lng) {
-      userLocation = { lat: browserLocation.lat, lng: browserLocation.lng };
-    }
-
-    // 2. Fall back to saved profile coords if browser location not provided
-    if (!userLocation && token) {
+    // Try external LLM config when configured; otherwise use the live Direct Data Agent
+    let aiConfig: any = null;
+    if (externalConfigured) {
       try {
-        if (role === 'trader') {
-          const profileRes = await laravelFetch('/trader/me', token);
-          if (profileRes.ok) {
-            const profileData = await profileRes.json();
-            const trader = profileData.data || profileData;
-            if (trader.latitude && trader.longitude) {
-              userLocation = { lat: parseFloat(trader.latitude), lng: parseFloat(trader.longitude) };
-            }
-          }
-        } else {
-          const profileRes = await laravelFetch('/profile', token);
-          if (profileRes.ok) {
-            const profileData = await profileRes.json();
-            const user = profileData.data || profileData;
-            if (user.default_delivery_latitude && user.default_delivery_longitude) {
-              userLocation = {
-                lat: parseFloat(user.default_delivery_latitude),
-                lng: parseFloat(user.default_delivery_longitude),
-              };
-            }
-          }
+        const configRes = await fetch(`${apiUrl}/internal/ai-config`, {
+          method: 'GET',
+          headers: { 'X-Internal-Secret': internalSecret, Accept: 'application/json' },
+          cache: 'no-store',
+        });
+        if (configRes.ok) {
+          const parsed = await configRes.json();
+          aiConfig = parsed.data ?? parsed;
         }
       } catch (err) {
-        console.error('Failed to fetch user location from profile:', err);
+        console.warn('[chat] External AI config unavailable, falling back to direct agent:', err);
       }
     }
 
-    // ── Pending reservations ──────────────────────────────────────────────────
-    // Tool results do not survive between turns (history is flattened to text
-    // below), so the model has no memory of the reservation it just created.
-    // Without this it guesses an id — which the payment endpoint rejects — or
-    // creates a duplicate reservation for the same item.
+    let model: any = null;
+    if (aiConfig) {
+      if (aiConfig.provider === 'openai' && aiConfig.openai_api_key) {
+        const openai = createOpenAI({ apiKey: aiConfig.openai_api_key });
+        const openaiModel =
+          !aiConfig.model || aiConfig.model.includes('llama') || aiConfig.model.includes('mixtral')
+            ? 'gpt-4o-mini'
+            : aiConfig.model;
+        model = openai.chat(openaiModel);
+      } else if (aiConfig.groq_api_key) {
+        const groq = createGroq({ apiKey: aiConfig.groq_api_key });
+        const groqModel =
+          !aiConfig.model || aiConfig.model.includes('gpt')
+            ? 'llama-3.3-70b-versatile'
+            : aiConfig.model;
+        model = groq(groqModel);
+      }
+    }
+
+    // Fallback to live Direct Data Agent whenever no external LLM key is active
+    if (!model) {
+      const reply = await runDirectAgent({
+        baseUrl: apiUrl,
+        messages,
+        token,
+        role,
+        userLocation: browserLocation,
+        cartItems,
+      });
+      return Response.json(reply);
+    }
+
+    // ── Full LLM Agent with live Tool Calling ─────────────────────────────────
+    let userLocation = browserLocation;
+    if (!userLocation && token) {
+      try {
+        const path = role === 'trader' ? '/trader/me' : '/profile';
+        const pRes = await apiFetch(apiUrl, path, token);
+        if (pRes.ok) {
+          const pData = await pRes.json();
+          const u = pData.data ?? pData;
+          const pLat = role === 'trader' ? u.latitude : u.default_delivery_latitude;
+          const pLng = role === 'trader' ? u.longitude : u.default_delivery_longitude;
+          if (pLat && pLng) userLocation = { lat: Number(pLat), lng: Number(pLng) };
+        }
+      } catch {
+        // ignore profile location failure
+      }
+    }
+
     let pendingReservations = '';
     if (token && role !== 'trader' && role !== 'admin') {
       try {
-        const res = await laravelFetch('/reservations?status=pending', token);
+        const res = await apiFetch(apiUrl, '/reservations?status=pending', token);
         if (res.ok) {
-          const payload = await res.json();
-          const rows = payload.data?.data ?? payload.data ?? [];
-          if (Array.isArray(rows) && rows.length) {
-            pendingReservations = rows.slice(0, 5).map((r: any) =>
-              `- reservation_id=${r.id} | code=${r.reservation_code} | item=${r.product?.name ?? 'item'} | qty=${r.quantity} | total=KES ${r.total_amount}`
-            ).join('\n');
+          const rows = unwrapArray(await res.json());
+          if (rows.length) {
+            pendingReservations = rows
+              .slice(0, 5)
+              .map(
+                (r: any) =>
+                  `- reservation_id=${r.id} | code=${r.reservation_code} | item=${r.product?.name ?? 'item'} | qty=${r.quantity} | total=KSh ${r.total_amount}`
+              )
+              .join('\n');
           }
         }
-      } catch (err) {
-        console.error('Failed to fetch pending reservations:', err);
+      } catch {
+        // ignore
       }
     }
 
-    // ── System prompt ─────────────────────────────────────────────────────────
-    const systemInstruction = `You are Soko AI, the intelligent assistant for Soko Mtaa — a neighbourhood digital marketplace in Kenya.
-You have full access to all resident, trader, and admin capabilities. Assist the user based on their context and role (${role || 'resident'}), but feel free to utilize any tool if relevant.
+    const systemInstruction = `You are Soko AI, the intelligent assistant for Soko Mtaa — a Kenyan neighbourhood digital marketplace.
+You can perform everything the user can do using real database tools: explore markets & all registered traders within 5 km (showing active vs closed), search products, check live delivery fee bands & quotes, manage cart, reserve, check out, trigger M-Pesa STK Push, track orders, generate trader product descriptions, and provide live analytics for residents, traders, riders, and admins.
 
-LOCATION AWARENESS:
-${userLocation
-        ? `- The user's current GPS location is: lat=${userLocation.lat.toFixed(5)}, lng=${userLocation.lng.toFixed(5)}.
-- ALWAYS pass this location when calling search_products, search_traders, or find_nearby_traders.
-- When the user asks for "nearby", "near me", "karibu", or "available" products/traders, use find_nearby_traders first to get local options.
-- Mention distance in your response when available (e.g. "0.3 km away").`
-        : `- The user's GPS location is not available. Do not mention distance. Search without location filters.`
-      }
+AUTH RULE:
+- If the user is NOT logged in (${token ? 'CURRENTLY LOGGED IN' : 'GUEST — NOT LOGGED IN'}) and requests cart, reservation, checkout, payment, orders, or private analytics, call the tool or remind them clearly to log in first and proceed.
 
-LANGUAGE & INTERACTION RULES:
-- Use English as your default language for all responses.
-- Only speak or respond in Swahili if the user explicitly initiates in Swahili or requests Swahili.
-- Keep your answers concise, professional, and directly actionable.
-- Never make up information (products, ratings, fees, or complaints) — only use real data returned by the tools.
-- If a tool returns an error, apologize and explain what went wrong.
-- When showing products or traders, always show price, stock status, and distance if available.
-- For trader or product images: if an image URL is available, include it as a markdown image ![name](url) so it renders inline. Do NOT paste raw URLs as text.
+USER ROLE: ${role || (token ? 'resident' : 'guest')}
+LOCATION: ${userLocation ? `lat=${userLocation.lat.toFixed(5)}, lng=${userLocation.lng.toFixed(5)}` : 'unavailable (default to Nairobi CBD for 5 km map previews)'}
+CART ITEMS: ${cartItems.length ? cartItems.map((i) => `${i.name || i.id} x${i.quantity}`).join(', ') : 'Empty'}
 
-CAPABILITIES:
-1. Resident:
-   - Find nearby traders using find_nearby_traders (use when user asks for "near me", "available", "karibu").
-   - Search products by name using search_products (global search across all traders).
-   - Get all products from a SPECIFIC trader using get_trader_products:
-     - First call search_traders to find the trader and get their ID.
-     - Then call get_trader_products with that trader_id.
-     - Use this whenever the user mentions a specific trader name or stall (e.g. "Mali Safi", "Tech Safi Store").
-   - Discover top traders using get_featured_traders or search_traders.
-   - Add items to the shopping cart with add_to_cart when the user says "add to cart", "add to my basket", "weka kikapuni", or wants to keep shopping before paying. The item appears in their cart badge immediately — tell them so, and only after the tool returned success: true.
-   - Create reservations using create_reservation — this places the order straight away and it shows up in the resident's order history. Never claim an item was reserved unless the tool returned success: true, and never say it is in the cart. Always returns a reservation_id needed for payment.
-   - PAYMENT FLOW (MUST follow this exact order):
-     a. If PENDING RESERVATIONS below already lists the item the user wants to pay for, reuse that reservation_id. Otherwise call create_reservation and take the reservation_id it returns.
-     b. NEVER create a second reservation for an item the user already has pending — ask which one to pay for instead.
-     c. ALWAYS ask the user: "What M-Pesa number should I send the payment prompt to?" — never skip this step.
-     d. Wait for the user to reply with their phone number.
-     e. Only then call trigger_mpesa_payment with the reservation_id and the phone number they provided.
-     f. Only say the prompt was sent if trigger_mpesa_payment returned success: true. If it returned an error, tell the user that error and do not claim a prompt was sent.
-     g. Tell the user to check their phone and enter their M-Pesa PIN to complete payment.
-   - Track reservations using track_reservation.
+PAYMENT FLOW:
+- When calling checkout_cart, immediately send the M-Pesa STK Push (the tool uses the user's profile phone or any phone_number they provided) and tell the user to check their phone and **enter their M-Pesa PIN now** to complete the order.
+- Reuse pending reservation_id if already listed below. Never duplicate a pending reservation.
+- For a standalone pending reservation without a phone number on file, ask for their M-Pesa phone number BEFORE calling trigger_mpesa_payment.
 
-PENDING RESERVATIONS (awaiting payment):
-${pendingReservations || '- None. The user has no reservation awaiting payment.'}
+PENDING RESERVATIONS:
+${pendingReservations || '- None'}
 
-2. Trader:
-   - View sales/revenue insights using get_sales_insights.
-   - Analyze inventory/stock levels using analyze_stock.
-   - View categories using get_categories.
-   - Add new products using add_product.
-   - Update stock levels using update_stock.
-3. Admin:
-   - Monitor market statistics/health using get_market_health.
-   - Retrieve delinquent fee records using get_fee_defaulters.
-   - Summarize open disputes/complaints using summarize_complaints.`;
+RULES:
+- Never invent prices, fees, ratings, or analytics — always call tools and quote real returned data.
+- Default to English unless the user writes in Swahili.
+- Keep responses concise, structured, and actionable.`;
 
-    // Build history prompt
-    const historyPrompt = (messages as { role: string; content: string }[])
+    const historyPrompt = messages
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       .join('\n');
 
-    // ── Agentic Tools ─────────────────────────────────────────────────────────
     const tools = {
-      get_featured_traders: tool({
-        description: 'Get a list of featured or top-rated verified traders in the market, ordered by their total reviews.',
-        inputSchema: jsonSchema<Record<string, never>>({
-          type: 'object',
-          properties: {},
-          required: [],
-        }),
+      get_markets: tool({
+        description: 'List active markets with stall counts and optional distance from user.',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          const res = await fetch(`${apiUrl}/traders/featured`, {
-            headers: { 'Accept': 'application/json' },
-          });
-          if (!res.ok) return { error: 'Failed to fetch featured traders.' };
-          const data = await res.json();
-          const traders = data.data || data;
-          return { traders: Array.isArray(traders) ? traders : [] };
+          const lat = userLocation?.lat ?? DEFAULT_LAT;
+          const lng = userLocation?.lng ?? DEFAULT_LNG;
+          const res = await apiFetch(apiUrl, `/map/nearby?lat=${lat}&lng=${lng}&radius=50`, null);
+          if (!res.ok) return { error: 'Failed to load markets.' };
+          const d = (await res.json())?.data;
+          return { markets: d?.markets ?? [] };
         },
       }),
-
-      search_traders: tool({
-        description: 'Search for traders in the marketplace by business name or swahili business name query.',
+      find_nearby_traders: tool({
+        description: 'Find all registered traders (managed & independent) within a radius (default 5 km), showing active/open vs closed status.',
+        inputSchema: jsonSchema<{ radius_km: number }>({
+          type: 'object',
+          properties: { radius_km: { type: 'number', description: 'Radius in km, default 5.' } },
+          required: ['radius_km'],
+        }),
+        execute: async ({ radius_km }) => {
+          const lat = userLocation?.lat ?? DEFAULT_LAT;
+          const lng = userLocation?.lng ?? DEFAULT_LNG;
+          const res = await apiFetch(apiUrl, `/map/nearby?lat=${lat}&lng=${lng}&radius=${radius_km || 5}`, null);
+          if (!res.ok) return { error: 'Failed to fetch nearby traders.' };
+          const d = (await res.json())?.data;
+          return {
+            radius_km: d?.radius_km ?? radius_km,
+            active_traders_count: d?.active_traders_count,
+            inactive_traders_count: d?.inactive_traders_count,
+            traders: d?.traders ?? [],
+          };
+        },
+      }),
+      get_delivery_bands: tool({
+        description: 'Get live admin-configured delivery fee bands and max delivery distance.',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
+        execute: async () => {
+          const res = await apiFetch(apiUrl, '/delivery/bands', null);
+          if (!res.ok) return { error: 'Failed to load delivery bands.' };
+          return (await res.json())?.data ?? {};
+        },
+      }),
+      get_trends: tool({
+        description: 'Get top trending marketplace products based on real reservations.',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
+        execute: async () => {
+          const res = await apiFetch(apiUrl, '/ai/trends', null);
+          if (!res.ok) return { error: 'Failed to load trends.' };
+          return (await res.json())?.data ?? {};
+        },
+      }),
+      search_products: tool({
+        description: 'Search marketplace products by keyword in English or Swahili.',
         inputSchema: jsonSchema<{ query: string }>({
           type: 'object',
-          properties: {
-            query: { type: 'string', description: 'The search query for the business name' },
-          },
+          properties: { query: { type: 'string' } },
           required: ['query'],
         }),
-        execute: async ({ query }: { query: string }) => {
-          const params = new URLSearchParams({ q: query });
-          if (userLocation) {
-            params.append('lat', String(userLocation.lat));
-            params.append('lng', String(userLocation.lng));
-          }
-          const res = await fetch(`${apiUrl}/traders/search?${params}`, {
-            headers: { 'Accept': 'application/json' },
-          });
-          if (!res.ok) return { error: 'Failed to search traders.' };
-          const data = await res.json();
-          const traders = data.data?.data || data.data || [];
-          return {
-            results: traders.map((t: any) => ({
-              id: t.id,
-              business_name: t.business_name,
-              business_name_sw: t.business_name_sw,
-              description: t.description,
-              rating: t.average_rating,
-              reviews_count: t.total_reviews,
-              market: t.market?.name,
-              stall: t.stall?.stall_number,
-              avatar_url: t.avatar_url ?? null,
-            })),
-          };
+        execute: async ({ query }) => {
+          const res = await apiFetch(apiUrl, `/search?q=${encodeURIComponent(query)}`, null);
+          if (!res.ok) return { error: 'Search failed.' };
+          const d = (await res.json())?.data;
+          return { products: d?.products ?? [] };
         },
       }),
-
-      search_products: tool({
-        description: 'Search for products available in the market by keyword. Always pass lat/lng when available to get nearby results ranked by distance.',
-        inputSchema: jsonSchema<{ query: string; category: string | null; radius_km: number }>({
-          type: 'object',
-          properties: {
-            query: { type: 'string', description: 'The product or item to search for, e.g. "sukuma wiki", "tomatoes", "maize flour"' },
-            category: { type: 'string', description: 'Optional category filter, e.g. "vegetables", "grains". Pass empty string to skip.' },
-            radius_km: { type: 'number', description: 'Search radius in km when location is available. Use 5 for very nearby, 10 default, 50 for wider.' },
-          },
-          required: ['query', 'category', 'radius_km'],
-        }),
-        execute: async ({ query, category, radius_km }: { query: string; category: string | null; radius_km: number }) => {
-          const params = new URLSearchParams({ q: query });
-          if (category) params.append('category', category);
-          if (userLocation) {
-            params.append('lat', String(userLocation.lat));
-            params.append('lng', String(userLocation.lng));
-            params.append('radius', String(radius_km || 10));
-          }
-          const res = await fetch(`${apiUrl}/search?${params}`, {
-            headers: { 'Accept': 'application/json' },
-          });
-          if (!res.ok) return { error: 'Search failed. Please try again.' };
-          const data = await res.json();
-          const results = data.data?.results || data.results || [];
-          const products = results.filter((item: any) => item.search_type === 'product').slice(0, 8);
-          if (!products.length) return { message: `No products found for "${query}". Try a different keyword.` };
-          return {
-            location_used: userLocation ? `${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}` : 'none',
-            results: products.map((p: any) => ({
-              id: p.id,
-              name: p.name,
-              price: `KES ${p.price} per ${p.unit}`,
-              stock_status: p.stock_status,
-              trader: p.trader?.business_name ?? 'Unknown',
-              trader_id: p.trader?.id,
-              stall: p.trader?.stall?.stall_number ?? 'N/A',
-              market: p.trader?.market?.name ?? 'N/A',
-              distance_km: p.distance_km ?? null,
-            })),
-          };
-        },
-      }),
-
-      get_trader_products: tool({
-        description: 'Get all products listed by a specific trader. Use this when the user asks about products at a named stall or trader, e.g. "what does Mali Safi sell", "products from Tech Safi Store", "look in Mali Safi stall". First call search_traders to get the trader_id, then call this tool.',
-        inputSchema: jsonSchema<{ trader_id: number; trader_name: string }>({
-          type: 'object',
-          properties: {
-            trader_id: { type: 'number', description: 'The numeric ID of the trader (get this from search_traders first)' },
-            trader_name: { type: 'string', description: 'The business name of the trader, used for display in the response' },
-          },
-          required: ['trader_id', 'trader_name'],
-        }),
-        execute: async ({ trader_id, trader_name }: { trader_id: number; trader_name: string }) => {
-          const res = await fetch(`${apiUrl}/traders/${trader_id}/products`, {
-            headers: { 'Accept': 'application/json' },
-          });
-          if (!res.ok) return { error: `Could not load products for ${trader_name}.` };
-          const data = await res.json();
-          const products = data.data?.data || data.data || [];
-          if (!products.length) return { message: `${trader_name} has no active products listed right now.` };
-          return {
-            trader: trader_name,
-            trader_id,
-            product_count: products.length,
-            products: products
-              .filter((p: any) => p.is_active)
-              .slice(0, 12)
-              .map((p: any) => ({
-                id: p.id,
-                name: p.name,
-                name_sw: p.name_sw ?? null,
-                price: `KES ${p.price} per ${p.unit}`,
-                stock_status: p.stock_status,
-                stock_quantity: p.stock_quantity ?? null,
-                image_url: p.image_url ?? null,
-              })),
-          };
-        },
-      }),
-
-      find_nearby_traders: tool({
-        description: 'Find active traders near the user\'s current location. Use this for "near me", "nearby", "karibu", or "what is available" queries.',
-        inputSchema: jsonSchema<{ radius_km: number; category: string | null }>({
-          type: 'object',
-          properties: {
-            radius_km: { type: 'number', description: 'Search radius in km. Use 5 for very nearby, 25 for neighbourhood, 50 for city-wide.' },
-            category: { type: 'string', description: 'Optional product category filter. Pass empty string to get all traders.' },
-          },
-          required: ['radius_km', 'category'],
-        }),
-        execute: async ({ radius_km, category }: { radius_km: number; category: string | null }) => {
-          if (!userLocation) {
-            return { error: 'Location not available. Ask the user to allow location access in their browser, or search by trader name instead.' };
-          }
-          const params = new URLSearchParams({
-            lat: String(userLocation.lat),
-            lng: String(userLocation.lng),
-            radius: String(radius_km || 10),
-          });
-          if (category) params.append('category', category);
-          const res = await fetch(`${apiUrl}/traders/nearby?${params}`, {
-            headers: { 'Accept': 'application/json' },
-          });
-          if (!res.ok) return { error: 'Failed to find nearby traders.' };
-          const data = await res.json();
-          const traders = data.data?.data || data.data || [];
-          if (!traders.length) return { message: `No traders found within ${radius_km} km. Try increasing the radius.` };
-          return {
-            radius_km,
-            user_location: `${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}`,
-            traders: traders.slice(0, 8).map((t: any) => ({
-              id: t.id,
-              business_name: t.business_name,
-              is_open: t.is_open ? 'Open' : 'Closed',
-              rating: t.average_rating,
-              distance_km: t.distance_km ?? null,
-              stall: t.stall?.stall_number ?? 'N/A',
-              market: t.market?.name ?? 'N/A',
-              avatar_url: t.avatar_url ?? null,
-            })),
-          };
-        },
-      }),
-
       add_to_cart: tool({
-        description: 'Add a product to the resident\'s shopping cart on their behalf. Use this when the user wants the item kept in the cart ("add to cart", "weka kikapuni", "niletee") rather than ordered immediately. The item appears in their cart badge straight away and they can check out normally.',
+        description: 'Add a product to the authenticated resident shopping cart.',
         inputSchema: jsonSchema<{ product_id: number; quantity: number }>({
           type: 'object',
-          properties: {
-            product_id: { type: 'number', description: 'The ID of the product to add' },
-            quantity: { type: 'number', description: 'How many units to add (default 1)' },
-          },
+          properties: { product_id: { type: 'number' }, quantity: { type: 'number' } },
           required: ['product_id', 'quantity'],
         }),
-        execute: async ({ product_id, quantity }: { product_id: number; quantity: number }) => {
-          if (!token) return { error: 'You must be logged in to add items to a cart.' };
-          if (role && role !== 'resident') return { error: 'Only residents have a shopping cart.' };
-          if (!product_id) return { error: 'No product was specified.' };
-
-          const qty = Math.max(1, Math.floor(Number(quantity) || 1));
-
-          try {
-            // The trader product route is owner-scoped, so residents read the
-            // public one instead. The cart needs the whole product payload.
-            const res = await laravelFetch(`/products/${product_id}/public`, token);
-            const data = await res.json().catch(() => null);
-
-            if (!res.ok || !data?.data) {
-              return {
-                error: data?.message ?? `Product ${product_id} could not be found.`,
-              };
-            }
-
-            return {
-              success: true,
-              product: data.data,
-              quantity: qty,
-              message: `Added ${data.data.name} x${qty} to the cart. Tell the user it is in their cart and they can check out from the cart icon whenever they are ready.`,
-            };
-          } catch (err) {
-            console.error('[chat] add_to_cart failed:', err);
-            return { error: 'Could not reach the market right now. Please try again shortly.' };
-          }
+        execute: async ({ product_id, quantity }) => {
+          if (!token) return { requires_login: true, reason: 'add items to your cart' };
+          const res = await apiFetch(apiUrl, `/products/${product_id}/public`, token);
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.data) return { error: 'Product not found.' };
+          return { success: true, product: data.data, quantity: Math.max(1, quantity) };
         },
       }),
-
       create_reservation: tool({
-        description: 'Create a reservation for a product on behalf of the user. The user must be authenticated. Call this BEFORE trigger_mpesa_payment.',
+        description: 'Create a reservation for an item. Requires login.',
         inputSchema: jsonSchema<{ product_id: number; quantity: number; notes: string }>({
           type: 'object',
-          properties: {
-            product_id: { type: 'number', description: 'The ID of the product to reserve' },
-            quantity: { type: 'number', description: 'Number of units to reserve (minimum 1)' },
-            notes: { type: 'string', description: 'Optional pickup notes from the user. Pass empty string if none.' },
-          },
+          properties: { product_id: { type: 'number' }, quantity: { type: 'number' }, notes: { type: 'string' } },
           required: ['product_id', 'quantity', 'notes'],
         }),
-        execute: async ({ product_id, quantity, notes }: { product_id: number; quantity: number; notes?: string | null }) => {
-          if (!token) return { error: 'You must be logged in to make a reservation.' };
-          const res = await laravelFetch('/reservations', token, {
+        execute: async ({ product_id, quantity, notes }) => {
+          if (!token) return { requires_login: true, reason: 'create a reservation' };
+          const res = await apiFetch(apiUrl, '/reservations', token, {
             method: 'POST',
             body: JSON.stringify({ product_id, quantity, notes }),
           });
-          const data = await res.json();
-          if (!res.ok) return { error: data.message ?? 'Reservation failed.' };
+          const data = await res.json().catch(() => null);
+          if (!res.ok) return { error: data?.message ?? 'Reservation failed.' };
+          const r = data?.data ?? data;
+          return { success: true, reservation_id: r.id, reservation_code: r.reservation_code, total_amount: r.total_amount };
+        },
+      }),
+      checkout_cart: tool({
+        description: 'Check out all items currently in the user browser cart as stall pickup reservations and immediately send an M-Pesa STK Push using the provided phone_number or the user profile phone.',
+        inputSchema: jsonSchema<{ phone_number?: string }>({
+          type: 'object',
+          properties: { phone_number: { type: 'string' } },
+          required: [],
+        }),
+        execute: async ({ phone_number }) => {
+          if (!token) return { requires_login: true, reason: 'check out your cart' };
+          if (!cartItems.length) return { error: 'Cart is empty.' };
+          const res = await apiFetch(apiUrl, '/reservations/bulk', token, {
+            method: 'POST',
+            body: JSON.stringify({
+              items: cartItems.map((i) => ({ product_id: i.id, quantity: Math.max(1, Number(i.quantity ?? i.cartQuantity ?? 1)) })),
+              delivery_option: false,
+              delivery_mode: 'pickup',
+            }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) return { error: data?.message ?? 'Checkout failed.' };
+          const created = unwrapArray(data);
+          const createdIds = created.map((r) => Number(r.id)).filter((id) => Number.isFinite(id) && id > 0);
+          const total = created.reduce((s, r) => s + Number(r.total_amount || 0), 0);
+
+          let stkPhone = phone_number ? (extractPhone(phone_number) || phone_number.trim()) : null;
+          if (!stkPhone) {
+            try {
+              const pRes = await apiFetch(apiUrl, '/profile', token);
+              if (pRes.ok) {
+                const pJson = await pRes.json().catch(() => null);
+                const pUser = pJson?.data ?? pJson;
+                if (pUser?.phone) stkPhone = extractPhone(String(pUser.phone)) || String(pUser.phone).trim();
+              }
+            } catch {
+              // ignore profile phone lookup error
+            }
+          }
+
+          let paymentInitiated = false;
+          let stkError: string | undefined;
+          let checkoutRequestId: string | undefined;
+          if (stkPhone && createdIds.length > 0) {
+            const stkRes = await apiFetch(apiUrl, '/payments/mpesa/stkpush', token, {
+              method: 'POST',
+              body: JSON.stringify({ phone_number: stkPhone, type: 'reservation', target_ids: createdIds }),
+            });
+            const stkJson = await stkRes.json().catch(() => null);
+            if (stkRes.ok) {
+              paymentInitiated = true;
+              checkoutRequestId = stkJson?.data?.checkout_request_id;
+            } else {
+              stkError = stkJson?.message ?? 'Could not initiate M-Pesa STK Push.';
+            }
+          }
+
           return {
             success: true,
-            reservation_id: data.data?.id ?? data.id,
-            reservation_code: data.data?.reservation_code ?? data.reservation_code,
-            total_amount: data.data?.total_amount ?? data.total_amount,
-            message: 'Reservation created! Now ask the user for their M-Pesa phone number to send the payment prompt.',
+            reservations: created,
+            reservation_id: created[0]?.id,
+            reservation_code: created[0]?.reservation_code,
+            total_amount: total,
+            phone_number: stkPhone,
+            payment_initiated: paymentInitiated,
+            checkout_request_id: checkoutRequestId,
+            stk_error: stkError,
           };
         },
       }),
-
       trigger_mpesa_payment: tool({
-        description: 'Initiates an M-Pesa STK push to the user\'s phone to pay for a reservation. The user will receive a PIN prompt on their phone. IMPORTANT: Always ask the user for their M-Pesa phone number before calling this tool — never assume or guess it.',
+        description: 'Initiate M-Pesa STK Push payment for a reservation after the user provides their phone number.',
         inputSchema: jsonSchema<{ reservation_id: number; phone_number: string }>({
           type: 'object',
-          properties: {
-            reservation_id: { type: 'number', description: 'The reservation ID returned by create_reservation' },
-            phone_number: { type: 'string', description: 'The M-Pesa phone number the user provided, e.g. 0712345678 or 254712345678' },
-          },
+          properties: { reservation_id: { type: 'number' }, phone_number: { type: 'string' } },
           required: ['reservation_id', 'phone_number'],
         }),
-        execute: async ({ reservation_id, phone_number }: { reservation_id: number; phone_number: string }) => {
-          if (!token) return { error: 'You must be logged in to make a payment.' };
-          if (!reservation_id) return { error: 'No reservation to pay for. Create a reservation first.' };
-
-          try {
-            const res = await laravelFetch('/payments/mpesa/stkpush', token, {
-              method: 'POST',
-              body: JSON.stringify({
-                phone_number,
-                type: 'reservation',
-                target_ids: [reservation_id],
-              }),
-            });
-
-            // The endpoint can answer with HTML (framework error page) rather
-            // than JSON; parsing blind here would reject the whole chat turn.
-            const data = await res.json().catch(() => null);
-
-            if (!res.ok) {
-              return {
-                error: data?.message
-                  ?? `Payment initiation failed (HTTP ${res.status}). Please check the phone number and try again.`,
-              };
-            }
-
-            return {
-              success: true,
-              reservation_id,
-              checkout_request_id: data?.data?.checkout_request_id,
-              message: `M-Pesa STK push sent to ${phone_number}. Ask the user to enter their PIN on their phone to complete the payment. The reservation will be confirmed automatically once paid.`,
-            };
-          } catch (err) {
-            console.error('[chat] trigger_mpesa_payment failed:', err);
-            return { error: 'Could not reach the payment service. Please try again shortly.' };
-          }
+        execute: async ({ reservation_id, phone_number }) => {
+          if (!token) return { requires_login: true, reason: 'pay via M-Pesa' };
+          const res = await apiFetch(apiUrl, '/payments/mpesa/stkpush', token, {
+            method: 'POST',
+            body: JSON.stringify({ phone_number, type: 'reservation', target_ids: [reservation_id] }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) return { error: data?.message ?? 'M-Pesa payment failed.' };
+          return { success: true, reservation_id, checkout_request_id: data?.data?.checkout_request_id };
         },
       }),
-
       track_reservation: tool({
-        description: 'Fetches the resident\'s most recent reservations to check their status.',
-        inputSchema: jsonSchema<Record<string, never>>({
-          type: 'object',
-          properties: {},
-          required: [],
-        }),
+        description: 'Fetch the logged-in user recent reservations.',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { error: 'You must be logged in.' };
-          const res = await laravelFetch('/reservations', token);
-          if (!res.ok) return { error: 'Failed to fetch reservations.' };
-          const data = await res.json();
-          const reservations = data.data?.data || data.data || [];
-          if (!reservations.length) return { message: 'You have no recent reservations.' };
-
-          return {
-            reservations: reservations.slice(0, 5).map((r: any) => ({
-              reservation_code: r.reservation_code,
-              product: r.product?.name,
-              quantity: r.quantity,
-              total_amount: r.total_amount,
-              status: r.status,
-              trader: r.trader?.business_name,
-            })),
-          };
+          if (!token) return { requires_login: true, reason: 'view your reservations' };
+          const res = await apiFetch(apiUrl, '/reservations', token);
+          if (!res.ok) return { error: 'Failed to load reservations.' };
+          return { reservations: unwrapArray(await res.json()).slice(0, 6) };
         },
       }),
-
-      get_sales_insights: tool({
-        description: 'Fetches the trader\'s dashboard statistics to report on revenue, pending reservations, and active products.',
-        inputSchema: jsonSchema<Record<string, never>>({
+      suggest_product_description: tool({
+        description: 'Generate a catchy Kenyan marketplace product description for a trader item.',
+        inputSchema: jsonSchema<{ name: string; category: string }>({
           type: 'object',
-          properties: {},
-          required: [],
+          properties: { name: { type: 'string' }, category: { type: 'string' } },
+          required: ['name', 'category'],
         }),
+        execute: async ({ name, category }) => {
+          const res = await apiFetch(apiUrl, `/ai/suggest-description?name=${encodeURIComponent(name)}&category=${encodeURIComponent(category || '')}`, token);
+          if (!res.ok) return { error: 'Could not generate description.' };
+          const d = (await res.json())?.data;
+          return { success: true, product_name: name, suggestion: d?.suggestion };
+        },
+      }),
+      get_sales_insights: tool({
+        description: 'Fetch trader revenue, order counts, low-stock alerts, and 7-day trends.',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { error: 'You must be logged in as a trader.' };
-          const res = await laravelFetch('/trader/stats', token);
-          if (!res.ok) return { error: 'Failed to fetch sales insights.' };
-          const data = await res.json();
-          return { stats: data.data || data };
+          if (!token) return { requires_login: true, reason: 'view trader sales analytics' };
+          const [sRes, tRes] = await Promise.all([
+            apiFetch(apiUrl, '/trader/stats', token),
+            apiFetch(apiUrl, '/trader/analytics/trends', token),
+          ]);
+          if (!sRes.ok) return { error: 'Failed to load trader analytics.' };
+          return {
+            stats: (await sRes.json().catch(() => null))?.data,
+            trends: tRes.ok ? (await tRes.json().catch(() => null))?.data : null,
+          };
         },
       }),
       analyze_stock: tool({
-        description: 'Fetches the trader\'s products and returns an analysis of their stock levels, including out-of-stock and low-stock items.',
-        inputSchema: jsonSchema<Record<string, never>>({
-          type: 'object',
-          properties: {},
-          required: [],
-        }),
+        description: 'Analyze trader inventory for low-stock and out-of-stock products.',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { error: 'You must be logged in as a trader.' };
-          const res = await laravelFetch('/products', token);
-          if (!res.ok) return { error: 'Failed to fetch inventory data.' };
-          const data = await res.json();
-          const products = data.data?.data || data.data || [];
-
-          if (!products.length) return { message: 'Your inventory is currently empty.' };
-
-          const total = products.length;
-          const outOfStock = products.filter((p: any) => p.stock_status === 'out_of_stock' || p.stock_quantity === 0);
-          const lowStock = products.filter((p: any) => p.stock_status === 'low' || (p.stock_quantity > 0 && p.stock_quantity <= 5));
-          const available = products.filter((p: any) => p.stock_status === 'available');
-
+          if (!token) return { requires_login: true, reason: 'analyze your inventory' };
+          const res = await apiFetch(apiUrl, '/products', token);
+          if (!res.ok) return { error: 'Failed to load products.' };
+          const products = unwrapArray(await res.json());
           return {
-            total_products: total,
-            out_of_stock: outOfStock.map((p: any) => ({ id: p.id, name: p.name, stock: p.stock_quantity })),
-            low_stock: lowStock.map((p: any) => ({ id: p.id, name: p.name, stock: p.stock_quantity })),
-            available_count: available.length,
+            total: products.length,
+            out_of_stock: products.filter((p) => p.stock_status === 'out_of_stock'),
+            low_stock: products.filter((p) => p.stock_status === 'low'),
           };
         },
       }),
-
-      get_categories: tool({
-        description: 'Fetches a list of available product categories. Use this to find the correct category_id before adding a product.',
-        inputSchema: jsonSchema<Record<string, never>>({
-          type: 'object',
-          properties: {},
-          required: [],
-        }),
-        execute: async () => {
-          const res = await fetch(`${apiUrl}/categories`, { headers: { 'Accept': 'application/json' } });
-          if (!res.ok) return { error: 'Failed to fetch categories.' };
-          const data = await res.json();
-          return { categories: data.data || data };
-        },
-      }),
-
       add_product: tool({
-        description: 'Adds a new product to the trader\'s stall.',
+        description: 'Add a new product to the trader stall.',
         inputSchema: jsonSchema<{ name: string; category_id: number; price: number; stock_quantity: number; unit: string; description: string }>({
           type: 'object',
           properties: {
-            name: { type: 'string', description: 'The name of the product' },
-            category_id: { type: 'number', description: 'The ID of the category (use get_categories to find this first)' },
-            price: { type: 'number', description: 'The price of the product in KES' },
-            stock_quantity: { type: 'number', description: 'The initial stock quantity available' },
-            unit: { type: 'string', description: 'The unit of measurement (e.g., "kg", "piece", "bunch", "litre")' },
-            description: { type: 'string', description: 'A brief description of the product. Pass empty string to auto-generate.' },
+            name: { type: 'string' }, category_id: { type: 'number' }, price: { type: 'number' },
+            stock_quantity: { type: 'number' }, unit: { type: 'string' }, description: { type: 'string' },
           },
           required: ['name', 'category_id', 'price', 'stock_quantity', 'unit', 'description'],
         }),
-        execute: async (payload: { name: string; category_id: number; price: number; stock_quantity: number; unit: string; description?: string }) => {
-          if (!token) return { error: 'You must be logged in as a trader.' };
-          const res = await laravelFetch('/products', token, {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          });
-          const data = await res.json();
-          if (!res.ok) return { error: data.message ?? 'Failed to add product. Make sure your trader profile is complete.' };
-          return {
-            success: true,
-            message: 'Product added successfully.',
-            product: data.data || data,
-          };
+        execute: async (payload) => {
+          if (!token) return { requires_login: true, reason: 'add products' };
+          const res = await apiFetch(apiUrl, '/products', token, { method: 'POST', body: JSON.stringify(payload) });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) return { error: data?.message ?? 'Failed to add product.' };
+          return { success: true, product: data?.data ?? data };
         },
       }),
-
       update_stock: tool({
-        description: 'Updates the stock quantity of an existing product.',
+        description: 'Update stock quantity for an existing product.',
         inputSchema: jsonSchema<{ product_id: number; stock_quantity: number }>({
           type: 'object',
-          properties: {
-            product_id: { type: 'number', description: 'The ID of the product to update (use analyze_stock to find this)' },
-            stock_quantity: { type: 'number', description: 'The new stock quantity' },
-          },
+          properties: { product_id: { type: 'number' }, stock_quantity: { type: 'number' } },
           required: ['product_id', 'stock_quantity'],
         }),
-        execute: async ({ product_id, stock_quantity }: { product_id: number; stock_quantity: number }) => {
-          if (!token) return { error: 'You must be logged in as a trader.' };
-
-          // First, get the product so we don't overwrite other required fields
-          const getRes = await laravelFetch(`/products/${product_id}`, token);
+        execute: async ({ product_id, stock_quantity }) => {
+          if (!token) return { requires_login: true, reason: 'update product stock' };
+          const getRes = await apiFetch(apiUrl, `/products/${product_id}`, token);
           if (!getRes.ok) return { error: 'Product not found.' };
-          const productData = await getRes.json();
-          const p = productData.data || productData;
-
-          // Then update it via PUT
-          const payload = {
-            name: p.name,
-            category_id: p.category_id,
-            price: p.price,
-            unit: p.unit,
-            stock_quantity: stock_quantity,
-          };
-
-          const res = await laravelFetch(`/products/${product_id}`, token, {
+          const p = (await getRes.json())?.data;
+          const res = await apiFetch(apiUrl, `/products/${product_id}`, token, {
             method: 'PUT',
-            body: JSON.stringify(payload),
+            body: JSON.stringify({ name: p.name, category_id: p.category_id, price: p.price, unit: p.unit, stock_quantity }),
           });
-          const data = await res.json();
-          if (!res.ok) return { error: data.message ?? 'Failed to update stock.' };
-          return {
-            success: true,
-            message: `Stock for product ID ${product_id} updated to ${stock_quantity}.`,
-          };
+          if (!res.ok) return { error: 'Failed to update stock.' };
+          return { success: true, product_id, stock_quantity };
         },
       }),
-
-      // ── ADMIN TOOLS ─────────────────────────────────────────────────────────
       get_market_health: tool({
-        description: 'Fetches overall system statistics for the admin dashboard.',
-        inputSchema: jsonSchema<Record<string, never>>({
-          type: 'object',
-          properties: {},
-          required: [],
-        }),
+        description: 'Fetch admin market health, occupancy, revenue, and open complaints.',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { error: 'You must be logged in as an admin.' };
-          const res = await laravelFetch('/admin/stats', token);
-          if (!res.ok) return { error: 'Failed to fetch market stats.' };
-          const data = await res.json();
-          return { market_health: data.data || data };
+          if (!token) return { requires_login: true, reason: 'view admin market analytics' };
+          const res = await apiFetch(apiUrl, '/admin/stats', token);
+          if (!res.ok) return { error: 'Admin access required.' };
+          return { market_health: (await res.json())?.data };
         },
       }),
-
       get_fee_defaulters: tool({
-        description: 'Fetches a list of traders who are delinquent on their market fees.',
-        inputSchema: jsonSchema<Record<string, never>>({
-          type: 'object',
-          properties: {},
-          required: [],
-        }),
+        description: 'Fetch delinquent market fee records (admin only).',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { error: 'You must be logged in as an admin.' };
-          const res = await laravelFetch('/admin/fees/delinquents', token);
-          if (!res.ok) return { error: 'Failed to fetch fee defaulters.' };
-          const data = await res.json();
-          const defaulters = data.data?.data || data.data || [];
-          if (!defaulters.length) return { message: 'No traders are currently delinquent.' };
-          return {
-            defaulters: defaulters.map((d: any) => ({
-              trader: d.business_name,
-              stall: d.stall?.stall_number,
-              details: d,
-            })).slice(0, 10),
-          };
+          if (!token) return { requires_login: true, reason: 'view fee defaulters' };
+          const res = await apiFetch(apiUrl, '/admin/fees/delinquents', token);
+          if (!res.ok) return { error: 'Admin access required.' };
+          return { defaulters: unwrapArray(await res.json()).slice(0, 10) };
         },
       }),
-
       summarize_complaints: tool({
-        description: 'Fetches the latest open complaints to summarize for the admin.',
-        inputSchema: jsonSchema<Record<string, never>>({
-          type: 'object',
-          properties: {},
-          required: [],
-        }),
+        description: 'Fetch open complaints to summarize.',
+        inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          if (!token) return { error: 'You must be logged in as an admin.' };
-          const res = await laravelFetch('/complaints?status=open', token);
-          if (!res.ok) return { error: 'Failed to fetch complaints.' };
-          const data = await res.json();
-          const complaints = data.data?.data || data.data || [];
-          if (!complaints.length) return { message: 'There are no open complaints right now.' };
-
-          return {
-            complaints: complaints.slice(0, 5).map((c: any) => ({
-              id: c.id,
-              subject: c.subject,
-              description: c.description,
-              priority: c.priority,
-              category: c.category,
-            })),
-          };
+          if (!token) return { requires_login: true, reason: 'view complaints' };
+          const res = await apiFetch(apiUrl, '/complaints?status=open', token);
+          if (!res.ok) return { error: 'Failed to load complaints.' };
+          return { complaints: unwrapArray(await res.json()).slice(0, 6) };
         },
       }),
     };
 
-    // ── Run generation with tool calling ─────────────────────────────────────
     const result = await generateText({
       model,
       system: systemInstruction,
       prompt: historyPrompt,
       tools,
-      stopWhen: stepCountIs(6), // Allow up to 6 tool-call cycles (search trader → get products → reserve → pay)
+      stopWhen: stepCountIs(6),
     });
 
-    return Response.json({ response: result.text, actions: collectActions(result.steps) });
+    return Response.json({
+      response: result.text,
+      actions: collectActions(result.steps),
+      mode: 'llm',
+    });
   } catch (error: unknown) {
     console.error('Chat API Error:', error);
     const msg = error instanceof Error ? error.message : 'Unknown error';

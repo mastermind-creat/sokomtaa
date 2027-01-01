@@ -106,6 +106,7 @@ class AiService
 
     /**
      * Generate a professional product description for traders.
+     * Falls back to a clean Kenyan-market template when no LLM key is configured.
      */
     public function suggestDescription(string $productName, ?string $category = null): ?string
     {
@@ -117,30 +118,30 @@ class AiService
         Length: 2-3 sentences.
         Include a touch of Swahili local flair (e.g. 'Karibu', 'Safisha').";
 
-        return $this->generate($prompt);
+        $generated = $this->generate($prompt);
+        if ($generated) {
+            return trim($generated);
+        }
+
+        $catText = $category ? " from our {$category} selection" : '';
+        return "Fresh, quality {$productName}{$catText}, hand-selected for great value and taste. Ready for quick stall pickup or Niletee delivery right to your doorstep. Karibu ujipatie mali safi leo!";
     }
 
     /**
-     * Interactive chat with Soko AI — grounded with real marketplace data.
-     *
-     * Builds a context block from the database so the AI never has to guess
-     * about traders, products, or availability. The user's message is analysed
-     * for intent (trader lookup, product search, general question) and the
-     * relevant data is injected into the prompt before calling the model.
+     * Interactive chat with Soko AI — grounded with real marketplace data & role analytics.
      */
     public function chat(string $message, $user = null): ?string
     {
-        $roleInfo    = $user ? "The user is a {$user->role} on Soko Mtaa." : "";
-        $contextBlock = $this->buildMarketplaceContext($message);
+        $roleInfo     = $user ? "The user is a {$user->role} on Soko Mtaa (name: {$user->name})." : "The user is a guest (not logged in). Remind them to log in for reservations, cart checkout, payments, or personal analytics.";
+        $contextBlock = $this->buildMarketplaceContext($message, $user);
 
         $prompt = "You are 'Soko AI', a helpful assistant for Soko Mtaa, a Kenyan neighbourhood marketplace platform.
 {$roleInfo}
 
 IMPORTANT RULES:
 - You have access to LIVE marketplace data provided below. Always use this data to answer questions.
-- NEVER say you cannot find traders or products if they appear in the marketplace data below.
-- If a trader or product is listed below, confirm it exists and share the details.
-- If the marketplace data is empty (no traders/products found), say so honestly and suggest the user browse the marketplace directly.
+- NEVER invent products, prices, delivery fees, ratings, or analytics — only use the real data below.
+- If a guest asks to reserve, add to cart, pay, or view private analytics, remind them to log in first and proceed.
 - Keep responses concise, friendly, and grounded in the data provided.
 - Do NOT use markdown asterisks (*) for bullet points. Use dashes (-) or numbers.
 - Do NOT use double asterisks (**) for bold. Capitalise key words instead.
@@ -153,36 +154,68 @@ User message: '{$message}'";
     }
 
     /**
-     * Query the database and build a context block relevant to the user's message.
-     * Detects intent from the message to fetch trader info, product lists, or general traders.
+     * Query the database and build a context block relevant to the user's message and role.
      */
-    private function buildMarketplaceContext(string $message): string
+    private function buildMarketplaceContext(string $message, $user = null): string
     {
         $lower = strtolower($message);
         $lines = [];
 
         try {
-            // ── Intent: looking for a specific trader by name ──────────────────
+            // ── Markets & Occupancy ──────────────────────────────────────────
+            if (preg_match('/market|soko|stall|map|area|near|karibu/', $lower)) {
+                $markets = \App\Models\Market::where('is_active', true)
+                    ->withCount([
+                        'stalls',
+                        'stalls as occupied_stalls_count' => fn ($q) => $q->where('status', 'occupied'),
+                    ])
+                    ->limit(10)
+                    ->get();
+
+                if ($markets->isNotEmpty()) {
+                    $lines[] = "ACTIVE MARKETS:";
+                    foreach ($markets as $m) {
+                        $lines[] = "- {$m->name} ({$m->location}) | {$m->occupied_stalls_count}/{$m->stalls_count} stalls occupied";
+                    }
+                    $lines[] = "";
+                }
+            }
+
+            // ── Delivery Fee Bands (DB-backed — zero hardcoded fees) ─────────
+            if (preg_match('/deliver|rider|niletee|sasa|drop.?point|fee|cost|shipping/', $lower)) {
+                $bands = \App\Models\DeliveryFeeBand::orderBy('min_km')->get();
+                if ($bands->isNotEmpty()) {
+                    $lines[] = "DELIVERY FEE BANDS (KSh, per market basket):";
+                    foreach ($bands as $b) {
+                        $lines[] = "- {$b->min_km} to {$b->max_km} km: Drop point KSh {$b->drop_point_fee} | Niletee na Rider KSh {$b->na_rider_fee} | Niletee Sasa KSh {$b->sasa_fee}";
+                    }
+                    $maxKm = $bands->max('max_km');
+                    $lines[] = "- Beyond {$maxKm} km: Pickup only.";
+                    $lines[] = "";
+                }
+            }
+
+            // ── All Registered Traders (Managed + Independent) ───────────────
             $traderMatches = \App\Models\Trader::with(['market', 'stall', 'products' => function ($q) {
                 $q->where('is_active', true)->limit(5);
             }])
-            ->where('verification_status', 'verified')
+            ->whereHas('user', fn ($q) => $q->where('is_active', true))
             ->where(function ($q) use ($lower) {
                 $q->whereRaw('LOWER(business_name) LIKE ?', ["%{$lower}%"])
                   ->orWhereRaw('LOWER(business_name_sw) LIKE ?', ["%{$lower}%"]);
             })
-            ->limit(3)
+            ->limit(5)
             ->get();
 
             if ($traderMatches->isNotEmpty()) {
                 $lines[] = "TRADERS FOUND IN MARKETPLACE:";
                 foreach ($traderMatches as $t) {
-                    $status  = $t->is_currently_open ? 'Open now' : 'Currently closed';
-                    $market  = $t->market?->name ?? 'Unknown market';
-                    $stall   = $t->stall?->stall_number ? "Stall {$t->stall->stall_number}" : 'No stall assigned';
-                    $rating  = number_format((float)$t->average_rating, 1);
+                    $status = $t->is_currently_open ? 'Active (Open)' : 'Inactive (Closed)';
+                    $type   = $t->stall_type === 'independent' ? 'Independent' : 'Market Stall';
+                    $market = $t->market?->name ?? 'Unknown market';
+                    $stall  = $t->stall?->stall_number ? "Stall {$t->stall->stall_number}" : $type;
+                    $rating = number_format((float) $t->average_rating, 1);
                     $lines[] = "- {$t->business_name} | {$market} | {$stall} | Rating: {$rating}/5 | {$status}";
-
                     if ($t->products->isNotEmpty()) {
                         $lines[] = "  Products: " . $t->products->pluck('name')->implode(', ');
                     }
@@ -190,8 +223,7 @@ User message: '{$message}'";
                 $lines[] = "";
             }
 
-            // ── Intent: looking for products / generic search ──────────────────
-            // Extract potential product keywords (words 3+ chars that aren't stop words)
+            // ── Product Search ───────────────────────────────────────────────
             $stopWords = ['the', 'for', 'from', 'with', 'and', 'can', 'you', 'are', 'trader', 'products', 'shop', 'store', 'find', 'show', 'check', 'please', 'what', 'how', 'any', 'all'];
             $words     = array_filter(
                 explode(' ', preg_replace('/[^a-z0-9 ]/', '', $lower)),
@@ -207,7 +239,7 @@ User message: '{$message}'";
                               ->orWhereRaw('LOWER(products.name_sw) LIKE ?', ["%{$word}%"]);
                         }
                     })
-                    ->limit(6)
+                    ->limit(8)
                     ->get();
 
                 if ($productQ->isNotEmpty()) {
@@ -215,7 +247,7 @@ User message: '{$message}'";
                     foreach ($productQ as $p) {
                         $traderName = $p->trader?->business_name ?? 'Unknown trader';
                         $market     = $p->trader?->market?->name ?? 'Unknown market';
-                        $price      = 'KES ' . number_format((float)$p->price, 0);
+                        $price      = 'KES ' . number_format((float) $p->price, 0);
                         $stock      = $p->stock_status === 'available' ? 'In stock' : ($p->stock_status === 'low' ? 'Low stock' : 'Out of stock');
                         $lines[]    = "- {$p->name}" . ($p->name_sw ? " ({$p->name_sw})" : '') . " | {$price}/{$p->unit} | {$stock} | Sold by: {$traderName} at {$market}";
                     }
@@ -223,20 +255,63 @@ User message: '{$message}'";
                 }
             }
 
-            // ── Always append a general overview of available traders ──────────
+            // ── Role-Scoped Live Analytics ───────────────────────────────────
+            if ($user) {
+                if ($user->role === 'trader' && $user->trader) {
+                    $traderId   = $user->trader->id;
+                    $revenue    = \App\Models\Reservation::where('trader_id', $traderId)->whereIn('status', ['paid', 'ready', 'completed'])->sum('total_amount');
+                    $pending    = \App\Models\Reservation::where('trader_id', $traderId)->where('status', 'pending')->count();
+                    $lowStock   = \App\Models\Product::where('trader_id', $traderId)->where('stock_status', 'low')->count();
+                    $outOfStock = \App\Models\Product::where('trader_id', $traderId)->where('stock_status', 'out_of_stock')->count();
+                    $lines[] = "TRADER ANALYTICS FOR {$user->trader->business_name}:";
+                    $lines[] = "- Revenue: KES " . number_format((float) $revenue, 0) . " | Pending orders: {$pending} | Low stock: {$lowStock} | Out of stock: {$outOfStock}";
+                    $lines[] = "";
+                } elseif ($user->role === 'admin') {
+                    $totalMarkets  = \App\Models\Market::where('is_active', true)->count();
+                    $totalStalls   = \App\Models\Stall::count();
+                    $occupied      = \App\Models\Stall::where('status', 'occupied')->count();
+                    $totalTraders  = \App\Models\Trader::count();
+                    $openComplaints = \App\Models\Complaint::where('status', 'open')->count();
+                    $unpaidFees    = \App\Models\MarketFee::where('status', 'unpaid')->count();
+                    $lines[] = "ADMIN ANALYTICS SNAPSHOT:";
+                    $lines[] = "- Active markets: {$totalMarkets} | Stalls occupied: {$occupied}/{$totalStalls} | Registered traders: {$totalTraders}";
+                    $lines[] = "- Open complaints: {$openComplaints} | Unpaid market fee records: {$unpaidFees}";
+                    $lines[] = "";
+                } elseif ($user->role === 'delivery') {
+                    $available = \App\Models\Reservation::where('delivery_option', true)
+                        ->where('status', 'ready')
+                        ->where('delivery_status', 'pending_assignment')
+                        ->whereNull('delivery_rider_id')
+                        ->count();
+                    $active = \App\Models\Reservation::where('delivery_rider_id', $user->id)
+                        ->whereIn('delivery_status', ['assigned', 'picked_up', 'in_transit'])
+                        ->count();
+                    $balance = (float) ($user->deliveryProfile?->earnings_balance ?? 0);
+                    $lines[] = "RIDER SUMMARY:";
+                    $lines[] = "- Ready jobs on board: {$available} | Active deliveries: {$active} | Earnings balance: KES " . number_format($balance, 0);
+                    $lines[] = "";
+                } else {
+                    $resCount = \App\Models\Reservation::where('resident_id', $user->id)->where('status', 'pending')->count();
+                    $lines[] = "RESIDENT ACCOUNT SUMMARY:";
+                    $lines[] = "- Pending reservations awaiting payment: {$resCount}";
+                    $lines[] = "";
+                }
+            }
+
+            // ── Overview fallback of registered traders ──────────────────────
             if (empty($lines)) {
                 $allTraders = \App\Models\Trader::with('market')
-                    ->where('verification_status', 'verified')
+                    ->whereHas('user', fn ($q) => $q->where('is_active', true))
                     ->orderByDesc('average_rating')
-                    ->limit(5)
+                    ->limit(6)
                     ->get();
 
                 if ($allTraders->isNotEmpty()) {
-                    $lines[] = "VERIFIED TRADERS ON SOKO MTAA:";
+                    $lines[] = "REGISTERED TRADERS ON SOKO MTAA:";
                     foreach ($allTraders as $t) {
-                        $status  = $t->is_currently_open ? 'Open' : 'Closed';
-                        $market  = $t->market?->name ?? 'Unknown';
-                        $rating  = number_format((float)$t->average_rating, 1);
+                        $status = $t->is_currently_open ? 'Active (Open)' : 'Inactive (Closed)';
+                        $market = $t->market?->name ?? 'Unknown';
+                        $rating = number_format((float) $t->average_rating, 1);
                         $lines[] = "- {$t->business_name} | {$market} | Rating: {$rating}/5 | {$status}";
                     }
                     $lines[] = "";
@@ -255,10 +330,23 @@ User message: '{$message}'";
     }
 
     /**
-     * Get simulated or AI-generated marketplace trends.
+     * Get data-backed marketplace trends from live reservations, falling back to AI.
      */
     public function getTrends(): array
     {
+        try {
+            $top = \App\Models\Product::where('is_active', true)
+                ->orderByDesc('total_reservations')
+                ->limit(5)
+                ->pluck('name')
+                ->all();
+            if (!empty($top)) {
+                return $top;
+            }
+        } catch (\Throwable $e) {
+            // fall through to LLM
+        }
+
         $prompt = "Generate a list of 5 currently trending items or categories in a Kenyan urban marketplace (e.g., 'Fresh Sukuma Wiki', 'Organic Avocadoes').
         Return as a simple comma-separated list.";
 

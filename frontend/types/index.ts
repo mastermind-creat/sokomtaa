@@ -352,6 +352,11 @@ export interface Report {
  */
 export type ChatAction =
     | { type: 'cart_add'; product: Product; quantity: number }
-    | { type: 'reservation_created'; reservation_id?: number; reservation_code?: string; total_amount?: string }
+    | { type: 'cart_clear' }
+    | { type: 'open_cart'; label?: string }
+    | { type: 'reservation_created'; reservation_id?: number; reservation_code?: string; total_amount?: string | number }
     | { type: 'payment_initiated'; reservation_id?: number }
-    | { type: 'products_changed' };
+    | { type: 'products_changed' }
+    | { type: 'login_required'; reason: string; redirect?: string }
+    | { type: 'navigate'; path: string; label: string }
+    | { type: 'suggestion'; field: 'description'; value: string; product_name?: string };

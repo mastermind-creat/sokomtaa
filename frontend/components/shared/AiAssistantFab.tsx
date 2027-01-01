@@ -1,18 +1,97 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { BrainCircuit, X, Send, Loader2, MessagesSquare, Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
+import {
+  BrainCircuit,
+  X,
+  Send,
+  Loader2,
+  MessagesSquare,
+  Mic,
+  Volume2,
+  VolumeX,
+  LogIn,
+  ShoppingCart,
+  Copy,
+  ArrowRight,
+  Trash2,
+} from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/authStore';
 import { useCartStore } from '@/store/cartStore';
 import { ChatAction } from '@/types';
 import { toast } from 'sonner';
 
+const CartFlow = dynamic(() => import('@/components/resident/CartFlow'), { ssr: false });
+
+const STORAGE_KEY = 'soko-ai-messages';
+const MAX_STORED_MESSAGES = 40;
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  actions?: ChatAction[];
+  suggestions?: string[];
+}
+
+function getRoleStarterChips(role?: string | null): string[] {
+  switch (role) {
+    case 'trader':
+      return [
+        'My sales analytics',
+        'Analyze my stock',
+        'Write a description for ripe tomatoes',
+        'Trending items',
+      ];
+    case 'admin':
+      return [
+        'Market health analytics',
+        'Fee defaulters',
+        'Open complaints',
+        'Delivery fees',
+      ];
+    case 'delivery':
+      return [
+        'Available delivery jobs',
+        'My rider earnings',
+        'Delivery fees',
+        'Markets overview',
+      ];
+    case 'resident':
+      return [
+        'Traders within 5 km',
+        'Find sukuma wiki',
+        'Trending items',
+        'My reservations',
+      ];
+    default:
+      return [
+        'Traders within 5 km',
+        'Browse markets',
+        'Delivery fees',
+        'Trending items',
+      ];
+  }
+}
+
+function getRoleGreetingSubtitle(role?: string | null, speechSupported?: boolean): string {
+  const voiceSuffix = speechSupported ? ' You can also speak to me.' : '';
+  switch (role) {
+    case 'trader':
+      return `I can track your sales analytics, analyze stock, update inventory, and write product descriptions.${voiceSuffix}`;
+    case 'admin':
+      return `I can summarize market health, revenue, fee defaulters, open complaints, and delivery bands.${voiceSuffix}`;
+    case 'delivery':
+      return `I can show available delivery jobs, your rider earnings, market overviews, and fee bands.${voiceSuffix}`;
+    case 'resident':
+      return `I can find traders within 5 km, search products, manage your cart, reserve items, and trigger M-Pesa checkout.${voiceSuffix}`;
+    default:
+      return `Explore markets, nearby traders, products, and live delivery fees. Sign in anytime to reserve, pay, or view your analytics.${voiceSuffix}`;
+  }
 }
 
 // Web Speech API — use (window as any) to safely access prefixed API across browsers
@@ -123,8 +202,10 @@ function AiMessageRenderer({ text }: { text: string }) {
 // ── Main Component ────────────────────────────────────────────────────────────
 export default function AiAssistantFab() {
   const [isOpen, setIsOpen] = useState(false);
+  const [isCartOpen, setIsCartOpen] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hydrated, setHydrated] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
 
@@ -135,11 +216,58 @@ export default function AiAssistantFab() {
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [speechSupported, setSpeechSupported] = useState(false);
 
+  const router = useRouter();
   const { user, token } = useAuthStore();
   const queryClient = useQueryClient();
+  const cartItems = useCartStore((state) => state.items);
   const addToCart = useCartStore((state) => state.addItem);
+  const clearCart = useCartStore((state) => state.clearCart);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
+  const sendMessageRef = useRef<(text: string) => void>(() => {});
+
+  // ── Persist conversation across login redirects ───────────────────────────
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setMessages(parsed.slice(-MAX_STORED_MESSAGES));
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (messages.length === 0) {
+        window.sessionStorage.removeItem(STORAGE_KEY);
+      } else {
+        window.sessionStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(messages.slice(-MAX_STORED_MESSAGES))
+        );
+      }
+    } catch {
+      // Ignore quota/storage errors
+    }
+  }, [messages, hydrated]);
+
+  const handleClearChat = () => {
+    setMessages([]);
+    try {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    toast.success('Chat cleared');
+  };
 
   // ── Replay what the assistant did, as if the resident had tapped it ──────
   // The tools run on the server, but the cart lives in this browser and the
@@ -159,6 +287,9 @@ export default function AiAssistantFab() {
           cartItemName = action.product?.name ?? 'Item';
           break;
         }
+        case 'cart_clear':
+          clearCart();
+          break;
         case 'reservation_created':
           queryClient.invalidateQueries({ queryKey: ['reservations'] });
           queryClient.invalidateQueries({ queryKey: ['my-reservations-dashboard'] });
@@ -176,11 +307,19 @@ export default function AiAssistantFab() {
           // the list matches as soon as it lands.
           queryClient.invalidateQueries({ queryKey: ['reservations'] });
           queryClient.invalidateQueries({ queryKey: ['my-reservations-dashboard'] });
+          toast.success('M-Pesa payment prompt sent');
           break;
         case 'products_changed':
           queryClient.invalidateQueries({ queryKey: ['my-products'] });
           queryClient.invalidateQueries({ queryKey: ['product'] });
           queryClient.invalidateQueries({ queryKey: ['trader-menu-counts'] });
+          toast.success('Product inventory updated');
+          break;
+        case 'login_required':
+        case 'open_cart':
+        case 'navigate':
+        case 'suggestion':
+          // Rendered as interactive action buttons on the assistant message
           break;
       }
     }
@@ -190,7 +329,32 @@ export default function AiAssistantFab() {
         `${cartItemName}${addedToCart > 1 ? ` ×${addedToCart}` : ''} added to your cart`
       );
     }
-  }, [addToCart, queryClient]);
+  }, [addToCart, clearCart, queryClient]);
+
+  const handleActionClick = async (action: ChatAction) => {
+    switch (action.type) {
+      case 'login_required':
+        setIsOpen(false);
+        router.push(action.redirect || '/login');
+        break;
+      case 'open_cart':
+        setIsOpen(false);
+        setIsCartOpen(true);
+        break;
+      case 'navigate':
+        setIsOpen(false);
+        router.push(action.path);
+        break;
+      case 'suggestion':
+        try {
+          await navigator.clipboard.writeText(action.value);
+          toast.success('Description copied to clipboard');
+        } catch {
+          toast.error('Could not copy automatically. Please select and copy the text.');
+        }
+        break;
+    }
+  };
 
   // ── Speech Support Detection ──────────────────────────────────────────────
   useEffect(() => {
@@ -243,7 +407,7 @@ export default function AiAssistantFab() {
     recognition.onresult = (event: { results: { [key: number]: { [key: number]: { transcript: string } } } }) => {
       const transcript = event.results[0][0].transcript;
       setIsListening(false);
-      sendMessage(transcript); // Auto-send
+      sendMessageRef.current(transcript); // Auto-send using latest state
     };
 
     recognition.onerror = (event: { error: string }) => {
@@ -337,10 +501,20 @@ export default function AiAssistantFab() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messages: updatedMessages,
+          messages: updatedMessages.map(({ role, content }) => ({ role, content })),
           token: token ?? null,
-          role: user?.role,
+          role: user?.role ?? null,
           location: browserLocation,
+          cartItems: cartItems.map((item) => ({
+            id: item.id,
+            name: item.name,
+            price: item.active_price ?? item.price,
+            unit: item.unit,
+            cartQuantity: item.cartQuantity,
+            quantity: item.cartQuantity,
+            trader_id: item.trader_id,
+            market_id: (item as any).market_id ?? item.trader?.market_id,
+          })),
         }),
       });
 
@@ -348,11 +522,19 @@ export default function AiAssistantFab() {
 
       if (!res.ok || data.error) throw new Error(data.error || 'Request failed');
 
-      const aiMessage: ChatMessage = { role: 'assistant', content: data.response };
+      const returnedActions: ChatAction[] = Array.isArray(data.actions) ? data.actions : [];
+      const returnedSuggestions: string[] = Array.isArray(data.suggestions) ? data.suggestions : [];
+
+      const aiMessage: ChatMessage = {
+        role: 'assistant',
+        content: data.response,
+        actions: returnedActions,
+        suggestions: returnedSuggestions,
+      };
       setMessages(prev => [...prev, aiMessage]);
 
       // Make the assistant's own writes visible in the UI (cart badge, orders).
-      applyActions(data.actions ?? []);
+      applyActions(returnedActions);
 
       // Speak the response if voice is enabled or we are in voice mode
       if (voiceEnabled || voiceMode) {
@@ -369,6 +551,8 @@ export default function AiAssistantFab() {
       setIsLoading(false);
     }
   };
+
+  sendMessageRef.current = sendMessage;
 
   const handleSend = () => sendMessage(input);
 
@@ -456,6 +640,17 @@ export default function AiAssistantFab() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
+                  {/* Clear chat */}
+                  {messages.length > 0 && (
+                    <button
+                      onClick={handleClearChat}
+                      className="w-9 h-9 bg-white/10 hover:bg-white/20 rounded-xl flex items-center justify-center transition-colors"
+                      aria-label="Clear chat"
+                      title="Clear chat"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
                   {/* Voice output toggle */}
                   {speechSupported && (
                     <button
@@ -550,23 +745,22 @@ export default function AiAssistantFab() {
                 {/* Normal Chat Messages (Hidden when voice mode is active) */}
                 <div className={voiceMode ? 'opacity-0 pointer-events-none' : 'opacity-100'}>
                   {messages.length === 0 && (
-                    <div className="text-center py-10 space-y-4">
+                    <div className="text-center py-8 space-y-4">
                       <div className="w-14 h-14 bg-brand-50 text-brand-600 rounded-2xl flex items-center justify-center mx-auto">
                         <MessagesSquare size={28} />
                       </div>
-                      <div className="space-y-1">
+                      <div className="space-y-1.5 px-2">
                         <p className="font-black text-green-950">Habari, {user?.name?.split(' ')[0] || 'rafiki'}!</p>
-                        <p className="text-xs text-text-secondary font-medium">
-                          I can search products, make reservations, and pay via M-Pesa for you.
-                          {speechSupported && ' You can also talk to me! 🎤'}
+                        <p className="text-xs text-text-secondary font-medium leading-relaxed">
+                          {getRoleGreetingSubtitle(user?.role, speechSupported)}
                         </p>
                       </div>
                       <div className="flex flex-wrap justify-center gap-2 pt-2">
-                        {['Find sukuma wiki', 'Best rated traders', 'Reserve tomatoes for me'].map((tip) => (
+                        {getRoleStarterChips(user?.role).map((tip) => (
                           <button
                             key={tip}
-                            onClick={() => setInput(tip)}
-                            className="px-3 py-1.5 bg-white border border-gray-100 rounded-full text-[10px] font-black text-brand-600 uppercase tracking-widest shadow-sm hover:border-brand-500 transition-all"
+                            onClick={() => sendMessage(tip)}
+                            className="px-3.5 py-2 bg-white border border-gray-200 rounded-full text-[11px] font-bold text-brand-700 shadow-sm hover:border-brand-500 active:scale-95 transition-all"
                           >
                             {tip}
                           </button>
@@ -575,19 +769,101 @@ export default function AiAssistantFab() {
                     </div>
                   )}
 
-                  {messages.map((msg, i) => (
-                    <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} mb-4`}>
-                      <div className={`max-w-[85%] p-4 rounded-2xl shadow-sm ${msg.role === 'user'
-                        ? 'bg-brand-600 text-white text-sm font-medium rounded-tr-none'
-                        : 'bg-white rounded-tl-none border border-gray-100'
-                        }`}>
-                        {msg.role === 'assistant'
-                          ? <AiMessageRenderer text={msg.content} />
-                          : msg.content
-                        }
+                  {messages.map((msg, i) => {
+                    const interactiveActions = (msg.actions ?? []).filter(
+                      (a) =>
+                        a.type === 'login_required' ||
+                        a.type === 'open_cart' ||
+                        a.type === 'navigate' ||
+                        a.type === 'suggestion'
+                    );
+                    const isLatestAssistant =
+                      msg.role === 'assistant' && i === messages.length - 1 && !isLoading;
+
+                    return (
+                      <div key={i} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'} mb-4`}>
+                        <div className={`max-w-[88%] p-4 rounded-2xl shadow-sm ${msg.role === 'user'
+                          ? 'bg-brand-600 text-white text-sm font-medium rounded-tr-none'
+                          : 'bg-white rounded-tl-none border border-gray-100'
+                          }`}>
+                          {msg.role === 'assistant'
+                            ? <AiMessageRenderer text={msg.content} />
+                            : msg.content
+                          }
+
+                          {msg.role === 'assistant' && interactiveActions.length > 0 && (
+                            <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap gap-2">
+                              {interactiveActions.map((action, idx) => {
+                                if (action.type === 'login_required') {
+                                  return (
+                                    <button
+                                      key={idx}
+                                      onClick={() => handleActionClick(action)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold shadow-sm hover:bg-brand-700 active:scale-95 transition-all"
+                                    >
+                                      <LogIn size={14} />
+                                      Log In to Continue
+                                    </button>
+                                  );
+                                }
+                                if (action.type === 'open_cart') {
+                                  return (
+                                    <button
+                                      key={idx}
+                                      onClick={() => handleActionClick(action)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold shadow-sm hover:bg-amber-600 active:scale-95 transition-all"
+                                    >
+                                      <ShoppingCart size={14} />
+                                      {action.label || 'Open Cart & Checkout'}
+                                    </button>
+                                  );
+                                }
+                                if (action.type === 'navigate') {
+                                  return (
+                                    <button
+                                      key={idx}
+                                      onClick={() => handleActionClick(action)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-50 text-brand-700 border border-brand-200 text-xs font-bold hover:bg-brand-100 active:scale-95 transition-all"
+                                    >
+                                      {action.label}
+                                      <ArrowRight size={13} />
+                                    </button>
+                                  );
+                                }
+                                if (action.type === 'suggestion') {
+                                  return (
+                                    <button
+                                      key={idx}
+                                      onClick={() => handleActionClick(action)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-100 text-green-900 border border-gray-200 text-xs font-bold hover:bg-neutral-200 active:scale-95 transition-all"
+                                    >
+                                      <Copy size={13} />
+                                      Copy Description
+                                    </button>
+                                  );
+                                }
+                                return null;
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {isLatestAssistant && msg.suggestions && msg.suggestions.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 mt-2 max-w-[92%]">
+                            {msg.suggestions.map((sug) => (
+                              <button
+                                key={sug}
+                                onClick={() => sendMessage(sug)}
+                                className="px-3 py-1.5 bg-white border border-gray-200 rounded-full text-[11px] font-bold text-brand-700 hover:border-brand-500 active:scale-95 transition-all shadow-sm"
+                              >
+                                {sug}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   {isLoading && (
                     <div className="flex justify-start mb-4">
@@ -655,6 +931,9 @@ export default function AiAssistantFab() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Cart & Niletee na Rider checkout modal triggered by AI action */}
+      {isCartOpen && <CartFlow onClose={() => setIsCartOpen(false)} />}
     </>
   );
 }
