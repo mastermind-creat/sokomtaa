@@ -93,6 +93,7 @@ Route::post('/payments/mpesa/b2c-callback',    [\App\Http\Controllers\Trader\Wit
 
 // Public Settings (fee thresholds for checkout UI — no auth required)
 Route::get('/settings/public', [\App\Http\Controllers\Admin\AdminSettingController::class, 'publicIndex']);
+Route::get('/delivery/bands', [\App\Http\Controllers\Delivery\DeliveryController::class, 'publicBands']);
 
 // ── AUTHENTICATED ROUTES ──────────────────────────────────────────────────────
 Route::middleware(['auth:sanctum'])->group(function () {

@@ -293,16 +293,11 @@ async function runDirectAgent(params: {
   const lng = userLocation?.lng ?? DEFAULT_LNG;
 
   const loadProducts = async (): Promise<any[]> => {
-    const res = await apiFetch(baseUrl, '/products/public', null).catch(() => null);
+    const res = await apiFetch(baseUrl, '/search?q=', null).catch(() => null);
     if (res && res.ok) {
       const data = await res.json().catch(() => null);
-      const list = unwrapArray(data);
+      const list = unwrapArray(data?.data?.products ?? data?.products ?? data?.data?.results ?? data);
       if (list.length > 0) return list;
-    }
-    const res2 = await apiFetch(baseUrl, '/search?q=', null).catch(() => null);
-    if (res2 && res2.ok) {
-      const data2 = await res2.json().catch(() => null);
-      return unwrapArray(data2?.data?.products ?? data2?.products ?? data2?.data?.results ?? data2);
     }
     return [];
   };
@@ -405,11 +400,20 @@ async function runDirectAgent(params: {
   }
 
   // ── 3. Delivery Fees & Quotes (DB-backed bands — zero hardcoded fees) ─────
-  if (/(delivery fee|delivery cost|how much.*deliver|niletee|sasa|drop.?point|shipping)/i.test(lower)) {
-    const bandsRes = await apiFetch(baseUrl, '/delivery/bands', null);
-    const bandsJson = bandsRes.ok ? await bandsRes.json().catch(() => null) : null;
-    const bands: any[] = bandsJson?.data?.bands ?? [];
-    const maxKm = bandsJson?.data?.max_delivery_distance_km ?? 5;
+  if (/(deliver(?:y|ing)?\s*(?:fee|cost|price|charge|band|rate)|how much.*deliver|niletee|sasa|drop.?point|shipping)/i.test(lower)) {
+    const bandsRes = await apiFetch(baseUrl, '/delivery/bands', null).catch(() => null);
+    const bandsJson = bandsRes && bandsRes.ok ? await bandsRes.json().catch(() => null) : null;
+    const bands: any[] = bandsJson?.data?.bands ?? bandsJson?.bands ?? [];
+    const maxKm = bandsJson?.data?.max_delivery_distance_km ?? bandsJson?.max_delivery_distance_km ?? null;
+
+    if (!bandsRes || !bandsRes.ok || bands.length === 0) {
+      return {
+        response: 'I could not load the live delivery fee bands from the database right now. Please try again in a moment, or check your cart at checkout for the latest fee.',
+        actions: cartItems.length > 0 ? [{ type: 'open_cart', label: 'Open Cart' }] : [],
+        suggestions: ['Browse markets', 'Traders within 5 km', 'Trending items'],
+        mode: 'direct',
+      };
+    }
 
     const lines = [
       `### Current Delivery Fees (per market basket)`,
@@ -417,7 +421,7 @@ async function runDirectAgent(params: {
         (b) => `- **${b.min_km}–${b.max_km} km:** Drop Point ${formatMoney(b.drop_point_fee)} · Niletee na Rider ${formatMoney(b.na_rider_fee)} · Niletee Sasa ${formatMoney(b.sasa_fee)}`
       ),
       `- **Pickup from stall:** Free`,
-      `- **Beyond ${maxKm} km:** Pickup only`,
+      ...(maxKm !== null ? [`- **Beyond ${maxKm} km:** Pickup only`] : []),
     ];
 
     if (cartItems.length > 0 && userLocation) {
@@ -793,18 +797,21 @@ async function runDirectAgent(params: {
         mode: 'direct',
       };
     }
-    const [jobsRes, walletRes] = await Promise.all([
+    const [jobsRes, statsRes] = await Promise.all([
       apiFetch(baseUrl, '/delivery/orders', token),
-      apiFetch(baseUrl, '/delivery/wallet', token),
+      apiFetch(baseUrl, '/delivery/stats', token),
     ]);
     const jobs = jobsRes.ok ? unwrapArray(await jobsRes.json().catch(() => null)) : [];
-    const wallet = walletRes.ok ? (await walletRes.json().catch(() => null))?.data : null;
+    const stats = statsRes.ok ? (await statsRes.json().catch(() => null))?.data : null;
+    const balance = stats?.profile?.earnings_balance ?? stats?.total_earnings ?? 0;
+    const todayEarnings = stats?.today_earnings ?? 0;
+    const completed = stats?.completed_deliveries ?? 0;
     return {
       response: [
         `### Rider Snapshot`,
         `- **Ready jobs on board:** ${jobs.length}`,
         ...(jobs.slice(0, 4).map((j: any) => `  - ${j.delivery_mtaa || 'Local area'} · ${j.delivery_mode} · Fee **${formatMoney(j.delivery_fee)}**`)),
-        `- **Earnings balance:** ${formatMoney(wallet?.balance ?? 0)} *(100% of delivery fee credited in demo)*`,
+        `- **Earnings balance:** ${formatMoney(balance)} (Today: ${formatMoney(todayEarnings)} · Completed: ${completed})`,
       ].join('\n'),
       actions: [{ type: 'navigate', path: '/delivery/dashboard', label: 'Open Rider Board' }],
       suggestions: ['Delivery fees', 'Markets overview'],
@@ -898,7 +905,7 @@ async function runDirectAgent(params: {
     if (effectiveRole === 'trader') {
       const [statsRes, trendsRes] = await Promise.all([
         apiFetch(baseUrl, '/trader/stats', token),
-        apiFetch(baseUrl, '/trader/analytics/trends', token),
+        apiFetch(baseUrl, '/trader/analytics/revenue', token),
       ]);
       const st = statsRes.ok ? (await statsRes.json().catch(() => null))?.data : null;
       const tr = trendsRes.ok ? (await trendsRes.json().catch(() => null))?.data?.summary : null;
@@ -1245,12 +1252,15 @@ RULES:
         },
       }),
       get_delivery_bands: tool({
-        description: 'Get live admin-configured delivery fee bands and max delivery distance.',
+        description: 'Get live admin-configured delivery fee bands and max delivery distance from the database.',
         inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {}, required: [] }),
         execute: async () => {
-          const res = await apiFetch(apiUrl, '/delivery/bands', null);
-          if (!res.ok) return { error: 'Failed to load delivery bands.' };
-          return (await res.json())?.data ?? {};
+          const res = await apiFetch(apiUrl, '/delivery/bands', null).catch(() => null);
+          if (!res || !res.ok) {
+            return { error: `Failed to load delivery bands from database (status ${res?.status ?? 'network_error'}).` };
+          }
+          const json = await res.json().catch(() => null);
+          return json?.data ?? json ?? {};
         },
       }),
       get_trends: tool({
@@ -1427,7 +1437,7 @@ RULES:
           if (!token) return { requires_login: true, reason: 'view trader sales analytics' };
           const [sRes, tRes] = await Promise.all([
             apiFetch(apiUrl, '/trader/stats', token),
-            apiFetch(apiUrl, '/trader/analytics/trends', token),
+            apiFetch(apiUrl, '/trader/analytics/revenue', token),
           ]);
           if (!sRes.ok) return { error: 'Failed to load trader analytics.' };
           return {

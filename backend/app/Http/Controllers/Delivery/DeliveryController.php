@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Delivery;
 
 use App\Http\Controllers\Controller;
+use App\Models\DeliveryFeeBand;
 use App\Models\DeliveryProfile;
 use App\Models\DeliverySetting;
 use App\Models\DeliveryTransaction;
@@ -33,6 +34,28 @@ class DeliveryController extends Controller
         $this->deliveryService = $deliveryService;
         $this->notificationService = $notificationService;
         $this->smsService = $smsService;
+    }
+
+    /**
+     * Public read-only delivery fee bands from the database (zero hardcoded fees).
+     */
+    public function publicBands(): JsonResponse
+    {
+        $bandModels = DeliveryFeeBand::orderBy('min_km')->get();
+        $bands = $bandModels->map(fn ($b) => [
+            'id' => $b->id,
+            'min_km' => (float) $b->min_km,
+            'max_km' => (float) $b->max_km,
+            'drop_point_fee' => (float) $b->drop_point_fee,
+            'na_rider_fee' => (float) $b->na_rider_fee,
+            'sasa_fee' => (float) $b->sasa_fee,
+        ])->values();
+
+        return $this->success([
+            'bands' => $bands,
+            'max_delivery_distance_km' => $this->deliveryService->getMaxDeliveryDistanceKm($bandModels),
+            'fee_version' => $this->deliveryService->getFeeVersion(),
+        ], 'Delivery fee bands retrieved.');
     }
 
     /**
